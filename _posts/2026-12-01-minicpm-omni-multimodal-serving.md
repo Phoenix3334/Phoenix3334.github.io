@@ -1,35 +1,129 @@
 ---
 layout: post
-title: "从 Encoder 到 Omni-Flow：以 MiniCPM-o 4.5 理解多模态推理系统"
+title: "从 ViT、CLIP 到 DiT 与 Omni-Flow：多模态模型和推理系统入门"
 date: 2026-12-01 20:00:00 +0800
 lang: zh-CN
-summary: "从 CV 特征提取、Qwen3 Decoder-only Backbone 和 EPD 分离出发，理解 MiniCPM-o 4.5 的全双工多模态建模，并结合 B300 Draft 续训与 Ascend 910C 实测讨论 Runtime、RTF 和投机解码的适用边界。"
-tags: [Multimodal, MiniCPM-o, EPD, Omni-Flow, Ascend, Inference]
+summary: "从像素、波形与文本的表示出发，串起 CV、ViT、CLIP、Whisper、VAE、Codec、DiT、VLM 和 Omni；以 MiniCPM-o 4.5 为例理解 EPD、全双工 Runtime 与昇腾实测。"
+tags: [Multimodal, Transformer, ViT, DiT, EPD, MiniCPM-o, Inference]
 ---
 
-此前做医疗 AI 原型时，我用 YOLO、ResNet 和 Transformer 处理视觉信息，再将结构化分析结果交给语言模型生成报告。后来在 MiniCPM-o 4.5 的跨平台部署项目中，我再次遇到 Vision Encoder、Qwen3 和语音生成模块，却发现相似的计算组件构成了很不一样的运行时。
+多模态模型究竟在 LLM 的基础上增加了什么？为什么视觉理解需要 ViT，而图像生成往往使用 DiT？语音输入和语音输出为什么需要不同的模型？SGLang 与 vLLM 为什么从 PD 走向 EPD，又进一步发展出 Omni Runtime？
 
-在百度的 SGLang 推理工作中，我更多关注 Prefill、Decode、KV Cache、并行通信与调度；MiniCPM-o 则让我把这些概念延伸到持续到达的音视频输入和实时语音输出。本文想回答三个问题：多模态为什么需要 Encoder？EPD 与 Omni Stage 的区别是什么？为什么一个更快的语言模型 Decode 不一定带来更好的全双工体验？
+在 ThermoPulse 医疗 AI 原型中，我使用过 YOLO、ResNet 和 Transformer 处理视觉信息，再将结构化结果交给语言模型。在后续 MiniCPM-o 4.5 跨平台项目中，我接触到了连续的视觉、音频与语音生成链路；而百度的 SGLang 推理工作让我更加关注这些组件进入 Runtime 后的调度和执行成本。
 
-<p align="center"><a href="/assets/posts/minicpm-omni-runtime.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/minicpm-omni-runtime.svg" width="100%" alt="从多模态编码、EPD 数据边界到 Omni-Flow 持续交互的逻辑架构"></a></p>
+这篇文章面向有基本机器学习或 LLM 知识、但尚未系统学习多模态的读者。先理解**表示、融合、生成**，再理解 **Serving、EPD、全双工**。MiniCPM-o 是贯穿后半篇的工程案例，不代表整个多模态领域。
 
-*图 1 · 多模态推理的计算组件、数据边界与 Session 循环。为便于解释而绘制，不是特定框架的物理部署拓扑。*
+## 1. 什么是多模态？先区分任务、模型和交互
 
-## 1. 为什么多模态模型需要 Encoder？
+模态是信息的表现形式，例如文本、图像、音频、视频。传感器时间序列、深度图和动作也可以成为额外模态。多个输入源并不必然要求一个统一的大模型。
 
-文本模型的输入不是自然语言字符串本身，而是 Tokenizer 产生的 token ID，再经过 Embedding Lookup 得到向量。图像和音频也需要某种可供模型使用的表示，但直接把像素或波形逐个当成语言 token，既缺少合适的特征归纳偏置，也会产生很长的序列。
+同样输入一张图片，分类模型可能输出一个标签，目标检测模型输出位置与类别，VLM 则可能根据问题生成自然语言。生成一张图片又是另一个方向。先问模型输入什么、输出什么，再讨论它的内部架构。
 
-主流视觉语言模型（VLM）通常采用 Vision Encoder，例如 ViT。图像被划分为 Patch，映射成向量，再经 Transformer 建模空间关系。通过 Projector、Merger 或 Resampler，将视觉特征对齐到语言模型的隐藏维度，并控制送进 LLM 的 token 数。
+| 类型 | 输入 → 输出 | 代表性系统 |
+| --- | --- | --- |
+| CV 理解 | 图像 → 类别、框、掩码或特征 | ResNet、YOLO、ViT |
+| 跨模态检索 | 文本/图像 → 对齐向量 | CLIP、SigLIP |
+| 视觉语言理解（VLM） | 图像/视频 + 文本 → 文本 | LLaVA、Qwen-VL、MiniCPM-V |
+| ASR / TTS | 音频 → 文本 / 文本 → 音频 | Whisper / CosyVoice |
+| 图像/视频生成 | 文本或图像 → 图像/视频 | 扩散模型、DiT |
+| Omni | 多类输入 → 多类输出 | Qwen3-Omni、MiniCPM-o |
+| 全双工交互 | 持续音视频输入 ↔ 实时语音/文本输出 | MiniCPM-o 4.5 |
+
+Omni 是能力范围，并不意味着每个叫 Omni 的模型都支持任意输入输出组合。Full-duplex 是交互方式，也不等于能够生成视频或图像。MLLM 通常以语言模型为核心；多模态生成模型则不一定包含大型自回归语言模型。
+
+<p align="center"><a href="/assets/posts/multimodal-model-map.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/multimodal-model-map.svg" width="100%" alt="多模态模型的输入表示、理解与生成路线总览"></a></p>
+
+*图 1 · 多模态模型知识地图：表示、理解、生成是三个不同问题。*
+
+## 2. 统一入口：Token、Embedding、Latent 与 Codec
+
+LLM 并不是直接处理字符串，而是处理数值张量。多模态的起点也是如此，但不同信息的结构决定了不同表示方式。
+
+| 数据 | 原始形式 | 常见模型表示 |
+| --- | --- | --- |
+| 文本 | 字符序列 | 离散 token ID → 连续 embedding |
+| 图像 | H × W × C 像素 | patch embedding、视觉特征、VAE latent 或离散视觉码 |
+| 音频 | 按采样率采集的波形 | Mel 特征、连续声学向量或离散 codec code |
+| 视频 | 按时间排列的图像帧 | 时空 patch、帧级特征或视频 latent |
+
+Token 可以表示计算序列中的一个位置，并不一定是整数词表 ID。视觉 Encoder 输出的每个连续向量也常被称为 visual token；它与 LLM 最后从词表采样出的离散 token 不完全相同。
+
+Embedding 是向量表示；latent 通常指模型内部的压缩表示；codec 则强调可编码、可解码的媒体表示，可能使用离散 codebook。不要把这几个词全部理解为文本 Tokenizer。
+
+### 文本：从词表到 Hidden States
+
+文本经过 Tokenizer 得到 ID，再查表得到形状为 [N, H] 的 Embedding。Transformer 在这一表示上计算 Attention 和 FFN，最后通过 LM Head 映射到词表 Logits，再 Sampling。
 
 ~~~text
-Image → Patch Embedding → ViT → Resampler / Projector → Visual Embeddings
-Text  → Tokenizer → Embedding Lookup                  → Text Embeddings
-                                                         ↓
-                                             Decoder-only LLM
-                                           Prefill → Decode → Text
+Text → Token IDs → Embedding → Transformer → LM Head → Sampling → Text
 ~~~
 
-Encoder 不一定是 Transformer，也可以是 CNN 或其他网络。ViT 的 Attention 通常是双向的；Qwen 的 Decoder-only Backbone 则采用因果建模。两者都可能包含 Attention、FFN、Norm 和 GEMM，但输入依赖与执行方式不同。ViT 一般不需要逐 token 的自回归 KV Cache，LLM 则需要在生成时复用历史 KV。
+### 图像与视频：为什么需要 Patch 和压缩？
+
+例如 224 × 224 的图像按 16 × 16 划分，可以得到 14 × 14 = 196 个 Patch。每个 Patch 被投影为向量，附加位置信息后进入视觉网络。实际模型可以采用不同尺寸、动态分辨率、切片与压缩策略。像素网格不等于 LLM 序列长度。
+
+视频除了空间还有时间维度，可以采样帧、建模时空 patch 或使用时序压缩。帧率翻倍并不保证视觉能力翻倍，却可能显著增加编码和 LLM 上下文成本。
+
+### 音频：语义信息与声学细节不同
+
+语音波形例如以 16 kHz 采样，每秒有 16,000 个采样点。直接把每个点视为 LLM token 非常低效。Whisper 一类模型先提取时频特征（如 log-Mel spectrogram），再由编码器学习语义表示；语音生成则经常使用 codec 或连续声学 latent 保存音色、节奏与发音信息。
+
+因此输入语音的 Encoder 与输出语音的 Decoder 不需要互为逆函数。前者服务于理解，后者服务于声音重建。
+
+## 3. 从 CNN、ViT 到 CLIP：视觉模型究竟怎样理解图像？
+
+ResNet 使用卷积和残差结构，通过局部感受野提取特征；[ViT](https://arxiv.org/abs/2010.11929) 将图像 Patch 作为序列输入 Transformer Encoder，通过 Attention 建模空间关系。YOLO 在视觉 Backbone 之外还需要用于检测的任务头。ViT 并非只能用于分类，其输出特征也能被其他模型使用。
+
+| 对象 | 核心作用 | 不等于什么 |
+| --- | --- | --- |
+| CNN / ResNet | 局部视觉特征与层次建模 | 不等于目标检测系统 |
+| ViT | Transformer 视觉编码 | 不等于语言模型 |
+| CLIP / SigLIP | 通过图文监督学习跨模态表示 | 不等于图像问答 LLM |
+| LLaVA | 把视觉特征接到语言模型进行生成 | 不等于 CLIP 本身 |
+
+[CLIP](https://arxiv.org/abs/2103.00020) 的经典训练方式是让配对图片与文本的表示接近，而不匹配的样本在向量空间中更容易区分。SigLIP 则采用不同的图文对比损失形式。这里的核心价值，是让视觉特征获得与语言有关的语义，而不仅仅是识别纹理。
+
+但检索式图文对齐不是图文对话。CLIP 的相似度可以告诉我们图片更接近哪段文字，不代表它会生成一份报告。[LLaVA](https://llava-vl.github.io/) 将预训练视觉 Encoder 与 LLM 连接，并进行视觉指令训练，才形成可生成语言回答的多模态模型。
+
+### Encoder 与 Decoder-only 为什么同属 Transformer？
+
+Encoder-only 和 Decoder-only 可以共享很多基础计算：QKV 投影、Attention、FFN、Norm、Residual。常见区别在于信息可见范围和生成方式。
+
+| 计算 | ViT Encoder | Qwen / Llama Decoder-only |
+| --- | --- | --- |
+| Attention | 通常双向 | 因果 mask |
+| 目标 | 表示整段视觉信息 | 预测后续 token |
+| 推理 | 通常并行编码输入 | Prefill + 逐步 Decode |
+| 状态 | 通常无逐 token AR KV Cache | 自回归 KV 复用 |
+
+不能仅凭名称认定 Encoder 都是双向的，流式音频编码可能采用因果或分块注意力；也不能认为所有 Decoder 都是 LLM 的自回归 Decode，例如 VAE Decoder 只是重建媒体。
+
+## 4. 多模态理解：怎样把视觉与音频接入 LLM？
+
+Encoder 输出的特征维度与 LLM 的隐藏维度可能不同，因此需要 Projector、Merger、Resampler 或 Cross-Attention 等接口。有些接口不仅改变通道数，还改变 token 数。
+
+以连续 embedding 注入为例，Vision Encoder 输出形状为 [Nv, Dv]，Projector 将它映射成 [Nv', H]；Text Embedding 是 [Nt, H]，再按多模态模板将视觉向量填入对应位置。
+
+~~~text
+Image / Video → Vision Encoder → Projector / Resampler ─┐
+Audio         → Audio Encoder  → Projector             ├→ LLM → Text
+Text          → Tokenizer + Embedding                   ┘
+~~~
+
+这与经典 Encoder–Decoder Transformer（例如 T5）的 cross-attention 结构不是同一个概念。主流 VLM 可以仍然使用 Decoder-only LLM，感知编码器只是为它提供上下文。
+
+但连接方式不止一种：外挂 Encoder 并注入 embedding、通过 Cross-Attention 访问视觉记忆、将媒体量化成离散 token 后统一进行 next-token prediction，都属于可行设计。并非所有多模态模型都必须增加一个独立 Transformer Encoder。
+
+### 为什么只把维度对齐还不够？
+
+随机初始化的 Projector 即使能把 [Nv, Dv] 变成 [Nv', H]，LLM 也未必知道这些向量代表什么。维度对齐是接口条件，语义对齐是学习问题。典型训练路线包括：
+
+- 视觉/音频 Encoder 与语言模型的独立预训练；
+- 使用图文、音文等配对数据训练连接模块或联合适配模型；
+- 使用多模态 SFT 训练问答与指令遵循；
+- 按任务增加偏好学习、强化学习或语音生成目标。
+
+冻结哪些模块、联合优化哪些组件，取决于模型设计。多模态训练也并非只做 CPT/SFT：例如对比学习、重建、声学 token 预测和扩散损失都可能出现。
 
 ### 从我的医疗 CV 项目理解特征接口
 
@@ -44,7 +138,73 @@ Encoder 不一定是 Transformer，也可以是 CNN 或其他网络。ViT 的 At
 
 两者都需要将原始信号转成有意义的表示；差别在于信息以什么形式进入语言模型，以及训练能否通过连续连接联合优化。
 
-## 2. MiniCPM-o 4.5：理解模型而非重新发明 Transformer
+
+## 5. 多模态生成：Talker、Codec、VAE 和 DiT 是什么？
+
+理解输入与生成输出是两个方向。VLM 读图后回答文字，不代表它能够画图；Whisper 能转录语音，不代表它能合成语音。生成模型需要能够重建相应模态的表示。
+
+### 音频生成：ASR、TTS 与原生语音对话
+
+传统语音助手常采用 ASR → 文本 LLM → TTS。它部署简单、组件可替换，但 ASR 转录可能丢失语气、环境声和细粒度声学信息。原生语音模型可以直接消费 Audio Encoder 的连续特征，并将文本或语义 hidden states 传给语音生成模型。
+
+[EnCodec](https://arxiv.org/abs/2210.13438) 是神经音频压缩的一类代表。神经 Codec 可把波形压缩成低帧率表示，再用 codebook 将特征量化成离散 code（例如多级残差向量量化）；解码器将其重建为 waveform。不同语音模型也可能分别使用语义 token、声学 token、连续 Mel 特征或 flow-based decoder。
+
+~~~text
+理解：Waveform → Audio Encoder → Semantic Features → LLM
+生成：Text / Hidden States → Speech Model → Codec Tokens / Acoustic Latent → Waveform
+~~~
+
+Thinker 负责语义和语言生成；Talker 负责产生语音相关表示；Code2Wav / Vocoder 负责波形重建。三者不是必然各自一个 Transformer，也不是所有系统都采用这套命名。
+
+### 图像与视频生成：从 VAE 到 Diffusion Transformer
+
+[VAE](https://arxiv.org/abs/1312.6114)（Variational Autoencoder）学习潜在变量表示。图像生成系统常使用一个预训练 VAE 把高分辨率图像映射到更小的空间 latent，并在生成完成后把 latent 解码为图像。图生图会用到图像编码；纯文生图推理则通常直接从噪声 latent 开始，不需要先编码一张输入图片。
+
+扩散/flow-based 生成模型学习从噪声逐步得到符合条件的媒体表示。传统 latent diffusion 常使用 U-Net；[DiT](https://arxiv.org/abs/2212.09748) 用 Transformer 处理带噪 latent 的 patch，并根据时间步和条件预测更新方向。Flow Matching 与 diffusion 的训练目标和采样方程不同，这里只概括它们常见的迭代生成执行模式。
+
+~~~text
+Prompt → Text Encoder → Conditioning ────────────────────────┐
+                                                              ↓
+Noise latent → DiT step 1 → DiT step 2 → ... → DiT step K → VAE Decoder
+                                                              ↓
+                                                          Image / Video
+~~~
+
+DiT 中的 Transformer 与 LLM 共享矩阵乘法、Attention 和 FFN 等计算基础，但典型 DiT 每次更新一组 latent，重复多个去噪或流积分步骤；自回归 LLM 则沿序列追加 token。DiT 不等于 Decoder-only LLM 加一个 VAE，也不等于用于视觉理解的 ViT。
+
+### AR 与 Diffusion：推理 Infra 的第二条主线
+
+| 维度 | AR 生成（LLM / 部分 Talker） | Diffusion / Flow（典型 DiT） |
+| --- | --- | --- |
+| 每步处理 | 下一个 token 或 token block | 一组空间/时空 latent |
+| 循环依赖 | 历史已生成 token | 上一步更新后的 latent |
+| 常见状态 | KV Cache、采样状态 | Latent、时间步、条件特征 |
+| 典型指标 | TTFT、TPOT、tokens/s | Steps/s、生成延迟、images/s |
+| 优化 | Continuous Batching、Paged KV、Spec Decode | DiT batching、attention、序列并行、计算图、特征复用 |
+
+两类生成都具有顺序迭代，但每一步内部的并行度、缓存语义和调度策略不同。某些图像模型使用离散视觉 token 自回归生成，某些语音模型使用扩散或 flow，不能按输出模态直接判定计算范式。
+
+## 6. Omni：从多个独立模块到统一交互
+
+前面几类任务可以组成完整系统，但组成方式决定了信息能否在模块间充分流动。以语音助手为例：
+
+| 架构 | 信息接口 | 优势与限制 |
+| --- | --- | --- |
+| ASR → LLM → TTS | 文本 | 组件独立，但转录可能损失声学信息 |
+| Encoder → LLM → Speech Decoder | 连续特征、文本或 codec | 可联合学习，保留更多跨模态信息 |
+| 原生统一 token 模型 | 多模态 token 序列 | 可统一建模，但表示与训练设计复杂 |
+
+[Qwen3-Omni](https://arxiv.org/abs/2509.17765) 采用 Thinker–Talker MoE 架构，Thinker 接受多模态输入并生成文本，Talker 生成多码本的语音表示，Code2Wav 负责重建。它与 MiniCPM-o 都体现了语义处理和声学生成的分工，但两者的语音模块、时间建模、路由与推理实现不同。
+
+端到端也不是说只有一个神经网络。多个可微连接的学习组件可以构成联合训练的端到端模型；系统级 pipeline 可以同样提供多模态能力，却未必端到端联合优化。
+
+最后，是否支持 Full-duplex 与是否 End-to-end 是独立维度。传统 turn-based 模型可以端到端；持续对话也可以由多个模块通过调度实现。MiniCPM-o 4.5 的特别之处正是在全模态建模基础上显式处理连续交互时间轴。
+
+## 7. MiniCPM-o 4.5：理解模型而非重新发明 Transformer
+
+<p align="center"><a href="/assets/posts/minicpm-omni-runtime.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/minicpm-omni-runtime.svg" width="100%" alt="从多模态编码、EPD 数据边界到 Omni-Flow 持续交互的逻辑架构"></a></p>
+
+*图 2 · 多模态推理的计算组件、数据边界与 Session 循环。为便于解释而绘制，不是特定框架的物理部署拓扑。*
 
 根据 [MiniCPM-o 4.5 技术报告](https://arxiv.org/html/2604.27393v1) 第 2 节，它采用约 9B 参数的全模态架构：
 
@@ -52,7 +212,7 @@ Encoder 不一定是 Transformer，也可以是 CNN 或其他网络。ViT 的 At
 | --- | --- | --- |
 | Vision Encoder | 图像与视频特征 | SigLIP ViT + Resampler；每个图像 slice 从 1024 压缩至 64 tokens |
 | Audio Encoder | 流式音频特征 | Whisper Medium + Projector；约 50 → 10 tokens/s |
-| Thinker | 理解、控制与文本生成 | Qwen3-8B |
+| Thinker | 多模态理解、Listen/Speak 控制与自回归文本生成 | Qwen3-8B Decoder-only Backbone |
 | Speech Token Decoder | 文本及上下文特征到语音 token | 轻量自回归语音模型 |
 | Waveform Decoder | 语音 token 到波形 | Streaming Flow Matching / waveform synthesis |
 
@@ -62,7 +222,11 @@ Encoder 不一定是 Transformer，也可以是 CNN 或其他网络。ViT 的 At
 
 这里讨论的是典型 Encoder-based MLLM，并不是所有多模态模型都使用同一种接口。例如视觉生成中的 DiT 往往处理 latent 上的去噪过程，不应机械地等同于 LLM 自回归 Decode。
 
-## 3. 从 PD 到 EPD：模型组件与部署阶段的区别
+### Thinker、Talker 与 LLM Decode 的关系
+
+Thinker 并不是 Qwen3-8B 之外的额外模型，而是对这个 Backbone 功能的命名。它运行常规 Attention、FFN、LM Head 和 Sampling，生成文字及交互控制 token；在全双工下，每个时间窗口还需要决定监听还是输出。Talker 则接收文本及其隐藏状态等条件，生成语音 token，之后由流式声学解码模块重建波形。两条 AR 链路可能分别维护自己的生成状态，不能把所有 Decode 耗时归为语言模型。
+
+## 8. 从 PD 到 EPD：模型组件与部署阶段的区别
 
 PD 分离将同一个 LLM 的 Prefill 和 Decode 放入不同实例；EPD 则进一步把多模态 Encoder 拆成独立资源池。常见布局包括 EPD 聚合、EP/D、E/PD 和 E/P/D。
 
@@ -82,7 +246,7 @@ EPD 的两个跨实例数据边界尤其重要：E→P 通常传输 encoder embe
 
 EPD 是**部署层**概念；Thinker / Talker / Code2Wav 是**模型执行组件**，两个维度不能混为一谈。普通 VLM 的 EPD 支持也不能直接推导出 Native Duplex 的 E/P/D 完全分离已可用。
 
-## 4. Omni-Flow：全双工为什么不是普通 Streaming？
+## 9. Omni-Flow：全双工为什么不是普通 Streaming？
 
 传统 LLM 即使逐 token 流式返回输出，当前请求的输入通常已经确定。MiniCPM-o 的不同在于，新的感知信息可以在一次持续交互中反复进入模型。
 
@@ -104,7 +268,21 @@ Chunk 4: observe → listen
 
 另一个容易忽略的问题是生成的文本与实际播放的语音之间存在进度差。TAIL（Time-Aligned Interleaving）控制文本生成相对于语音播放的超前量，同时保留少量 look-ahead 以保证语音质量。对于实时场景，已经过时但尚未播放的内容比低吞吐本身更值得关注。
 
-## 5. 全双工 Runtime：从 Request 到 Session
+## 10. 多模态 Serving：从 EPD 到 Omni Runtime
+
+普通 VLM 的服务链路通常是 Encoder → LLM Prefill/Decode；Omni 服务还可能出现独立 Talker、Code2Wav，图像/视频生成则可能出现 Text Encoder → DiT → VAE Decoder。现代 [vLLM-Omni 架构文档](https://docs.vllm.ai/projects/vllm-omni/en/latest/design/architecture_overview/) 将多种计算组织为 Stage DAG，由编排层管理依赖、调度和异步数据传输；[SGLang Diffusion 分离文档](https://github.com/sgl-project/sglang/blob/main/docs/docs/sglang-diffusion/disaggregation.mdx) 则展示 Encoder、Denoiser、Decoder 的独立服务方式。这里的 diffusion Decoder 是媒体重建阶段，不是 PD 中的 LLM Decode。
+
+| 划分维度 | 例子 | 解决的问题 |
+| --- | --- | --- |
+| 模型功能组件 | Encoder / Thinker / Talker / DiT / VAE | 谁负责哪类计算 |
+| 运行阶段 | Encode / Prefill / Decode / Denoising | 工作负载何时执行 |
+| 服务部署 | E/PD、E/P/D、Omni stage pools | 阶段放在哪里、怎样传数据 |
+| 并行策略 | TP、DP、EP、PP、CP | 同一阶段的计算如何分布 |
+| 交互语义 | Turn-based、Streaming、Full-duplex | 输入输出如何随时间到达 |
+
+注意 EPD 中的 E 是 Encoder，而 MoE 并行中的 EP 是 Expert Parallelism。两者无关。
+
+### Full-duplex：从 Request 到 Session
 
 在常规 Serving 中，连续批处理可以把不同请求的 Prefill 和 Decode 交错执行；全双工则还需要为同一个交互 Session 保存状态，并接收新的输入单元。
 
@@ -124,7 +302,7 @@ Session State =
 
 截至 2026-12-01，[SGLang-Omni MiniCPM-o cookbook](https://sgl-project.github.io/sglang-omni/cookbook/minicpm_o.html) 和 [vLLM-Omni Full Duplex API](https://docs.vllm.ai/projects/vllm-omni/en/latest/serving/full_duplex_api/) 已提供该模型的实时会话接口；[vLLM-Omni recipe](https://github.com/vllm-project/vllm-omni/blob/main/recipes/OpenBMB/MiniCPM-o-4_5.md) 描述了 Thinker、Talker、Code2Wav 的执行分工。这里引用的是上游公开实现，不是我在这些框架上完成的全双工 benchmark。
 
-## 6. 工程案例：从 B300 Draft 到 Ascend 910C
+## 11. 工程案例：从 B300 Draft 到 Ascend 910C
 
 我的 [MiniCPM-o 4.5 / Ascend 项目](https://github.com/Phoenix3334/minicpmo45-ascend) 使用 DeepSpec 续训 DSpark Draft，并在 llama.cpp-omni / ggml-CANN 上进行部署与优化。冻结 Target 后，对 Daily-Omni、Video-MME、Seed-TTS 等 4,197 个多模态样本预计算教师特征，再在 8×B300（DP8）上训练五层 Draft；随后转换 GGUF 并接入昇腾运行时。
 
@@ -160,7 +338,7 @@ RTF 是处理耗时与对应音频时长之比。对于完全串行的简化流�
 
 实验配置、团队贡献、复现口径及未采用路线见[项目仓库](https://github.com/Phoenix3334/minicpmo45-ascend)。本文不将组合收益归因于单一算子，也不将独立 benchmark 的投机收益叠加到最终 RTF。
 
-## 7. 从 Token Throughput 到实时 Session Goodput
+## 12. 从 Token Throughput 到实时 Session Goodput
 
 对于文本 LLM，我通常关注 TTFT、TPOT、吞吐、KV 容量和单位成本。对于全双工模型，还需要考虑感知更新是否及时、语音是否连续、Session 是否满足 deadline。
 
@@ -169,6 +347,10 @@ RTF 是处理耗时与对应音频时长之比。对于完全串行的简化流�
 回到最初的问题：主流多模态模型在计算层面延续了熟悉的 Transformer，但在系统层面增加了新的表示、计算组件、缓存对象和时间约束。理解这些边界，才能判断应该优化 Encoder、语言模型的 Prefill/Decode、语音生成，还是整个 Session 的关键路径。
 
 ## 参考资料
+
+- [ViT](https://arxiv.org/abs/2010.11929) · [CLIP](https://arxiv.org/abs/2103.00020) · [SigLIP](https://arxiv.org/abs/2303.15343) · [LLaVA](https://llava-vl.github.io/)
+- [Whisper](https://github.com/openai/whisper) · [EnCodec](https://arxiv.org/abs/2210.13438) · [VAE](https://arxiv.org/abs/1312.6114) · [DiT](https://arxiv.org/abs/2212.09748)
+- [Qwen3-Omni 技术报告](https://arxiv.org/abs/2509.17765) · [vLLM-Omni 架构概览](https://docs.vllm.ai/projects/vllm-omni/en/latest/design/architecture_overview/)
 
 - [MiniCPM-o 4.5: Towards Real-Time Full-Duplex Omni-Modal Interaction](https://arxiv.org/abs/2604.27393) · OpenBMB，2026-04-30；[模型卡](https://huggingface.co/openbmb/MiniCPM-o-4_5)
 - [Encoder Disaggregation in vLLM: Scaling Multimodal Serving with EPD](https://vllm.ai/blog/2026-11-11-encoder-disaggregation-epd)
