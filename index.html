@@ -528,6 +528,7 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
           <a href="https://github.com/Phoenix3334/minicpmo45-ascend" target="_blank" rel="noopener noreferrer" class="mini-feature-link" data-i18n="omni-project-link">Project repository</a>
         </div>
         <p class="mini-feature-intro" data-i18n="omni-intro">Using the OpenBMB MiniCPM-o model, this project connects DSpark draft training on NVIDIA B300 with llama.cpp-omni deployment and runtime optimization on Huawei Ascend 910C.</p>
+        <p style="margin:10px 0;font-size:14px"><a class="inline-link" href="/blog/2026/12/01/minicpm-omni-multimodal-serving/" data-i18n="omni-blog-link">Technical article · From Encoder to Omni-Flow: multimodal serving ↗</a></p>
         <div class="mini-feature-result">
           <strong data-i18n="omni-result">Core RTF 0.6754 → 0.4829 (−28.5%)</strong>
           <p data-i18n="omni-result-note">Paired 120 s full-duplex test; 4/4 accuracy checks passed. Standalone speculative speedups were measured separately; the final duplex path ran without speculation.</p>
@@ -1052,6 +1053,7 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
   "#project-dspark-review .open-project-index": "03 · 故障调查 / 技术评审",
   "#project-dspark-review h3 a": "DSpark · Ragged 验证与 CUDA Kernel 正确性",
   "[data-i18n=\"dspark-blog-link\"]": "专题博客 · 从 SPS 调度到 CUDA Kernel 正确性 ↗",
+  "[data-i18n=\"omni-blog-link\"]": "专题博客 · 从 Encoder 到 Omni-Flow：多模态推理系统 ↗",
   "#project-dspark-review .open-project-copy > p": "在 B300/TP8 的 DSpark SPS/Compact 压测中，我报告了时序敏感的 CUDA Graph 故障，分离跨 Rank 计划一致性、Capture 初始化顺序与 GPU planner 竞态。Ragged 输入暴露的是通用共享内存正确性缺陷，而非投机解码算法错误。在 <strong>PR #32467</strong> 的技术评审中，我验证了最终 no-init 方案：<strong>13,111/30,000 个越界 plan 降至 0/30,000</strong>。",
   ".group-label": "部分上游记录 · 贡献与证据索引",
   ".evidence-main h3": "复现、隔离、验证、上游",
