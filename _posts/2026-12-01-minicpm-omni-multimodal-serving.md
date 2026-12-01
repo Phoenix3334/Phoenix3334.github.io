@@ -340,7 +340,126 @@ Chunk 4: observe → listen
 
 注意 EPD 中的 E 是 Encoder，而 MoE 并行中的 EP 是 Expert Parallelism。两者无关。
 
-### Full-duplex：从 Request 到 Session
+### Full-duplex：Request 生命周期从直线变成环
+
+理解第 9 节的 Omni-Flow 后，再看 Runtime 就容易得多：普通文本服务接受一个已经确定的 Prompt，然后在这个上下文上生成；全双工模型则需要把未来到达的外部输入不断追加到同一交互上下文。这不是改变自回归的概率分解，而是改变输入到达方式和请求的生命周期。
+
+<p align="center"><a href="/assets/posts/minicpm-duplex-scheduler.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/minicpm-duplex-scheduler.svg" width="100%" alt="传统单向 Request 与 MiniCPM-o 全双工 Session 的 Scheduler、KV 管理和生命周期对照"></a></p>
+
+*图 4 · Request 生命周期从直线到环。根据模型交互语义与上游设计重新绘制的逻辑示意，不是官方源码类图；循环代表状态推进，不意味着同一个 KV 被无序并发修改。*
+
+~~~text
+Turn-based:
+    Submit prompt → Prefill → Decode × N → EOS → Finish
+
+Full-duplex:
+    Open Session → Initialize context
+                         ↓
+          Wait / Append new media unit
+                         ↓
+                 Incremental Prefill
+                         ↓
+                AR Decode / Decision
+                   ↙             ↘
+                Listen           Speak → Talker → Code2Wav
+                   ↘             ↙
+                   Next input unit
+                         ↓
+                  ... until close
+~~~
+
+传统模型本来就可以执行 Chunked Prefill、Continuous Batching、请求抢占与恢复，因此不能简单说传统 Scheduler 永远只计算一次 Prefill，或者整个 Request 对象都是只读的。真正的变化是：原先通常固定的外部输入序列，在 Native Duplex 中需要支持持续追加；一次生成结束也不再自动意味着会话结束。
+
+| Runtime 契约 | 普通 Turn-based | Native Full-duplex |
+| --- | --- | --- |
+| 输入 | Prompt 通常在提交时确定 | 外部音视频、文本可增量到达 |
+| 调度 | 已有 Prompt 与输出序列的计算推进 | 增量输入、生成、等待与恢复 |
+| KV | 随上下文构建与生成增长，可回收或抢占 | 还需维护跨 unit 的上下文与历史保留策略 |
+| 结束语义 | EOS / 长度上限通常完成本次请求 | Unit、Response、Session 有不同结束条件 |
+| 输出 | 文本或媒体增量返回 | 还需关联响应、播放、取消与后续感知 |
+| 资源 | 以请求和 token budget 为中心 | 还需考虑会话驻留、输入积压与实时 deadline |
+
+这里的“直线变成环”是单个交互生命周期的变化，不是说整个推理引擎从来没有循环，也不是说每一次音频采集都一定触发一个完整的 LLM forward。输入可以缓冲，实际 unit 边界由模型和服务策略决定。
+
+### Chunked Prefill 与 Duplex Incremental Prefill
+
+这两个概念容易被混淆。传统 Chunked Prefill 通常将已经知道的长 Prompt 分段计算，使 Prefill 与其他请求的 Decode 更容易共享设备资源。Duplex Incremental Prefill 的输入本身还在继续形成，新采集的媒体会成为下一段上下文。
+
+| | Chunked Prefill | Duplex Incremental Prefill |
+| --- | --- | --- |
+| Chunk 来源 | 已有 Prompt 的计算分片 | 后续实际到达的输入单元 |
+| 主要目标 | 限制单次计算规模，改善调度 | 持续感知并推进交互 |
+| 历史 KV | 构建已提交的上下文 | 跨交互单元持续更新 |
+| 决策依据 | Token budget、batch、延迟目标 | 还需考虑媒体到达、当前输出和实时约束 |
+
+两者可以复用同类 attention / prefill kernel，但不应复用一套未经验证的请求结束规则。
+
+### vLLM-Omni 如何组织 Session、Scheduler 和 Model Runner？
+
+参考 [Unified Full-Duplex Framework](https://docs.vllm.ai/projects/vllm-omni/en/latest/design/fullduplex/)（2026-12-01 查阅），可恢复的 Stage 0 请求由会话持有：首个输入使用 `submit_initial`，之后使用 `submit_update`。模型相关的输入规划及输出决策由 DuplexModelPlugin 提供。会话层负责协调输入、响应与播放，普通 turn-based 路径不需要承担全部 duplex 逻辑。
+
+从系统分层看，我会把它拆为四类责任，而不是把所有改动都塞进 AR Scheduler：
+
+| 层次 | 需要维护的契约 |
+| --- | --- |
+| Stream Ingress / Session | 数据到达顺序、缓冲、身份、关闭与中断 |
+| Orchestration / Connector | 可恢复请求与阶段之间的条件张量、输出及生命周期 |
+| AR Scheduler / KV Manager | 追加后的 token 预算、执行推进、等待恢复、缓存分配 |
+| Model Runner / Worker | 模型特定位置、Embedding、采样、Graph 与设备状态 |
+
+一次 Listen 或 chunk 结束不必销毁整个上下文。在 MiniCPM-o 的原生可恢复会话中，打断可以结束当前回复并使待播放音频失效，同时保留 Thinker 请求及历史；这是一种具体模型策略，不应推广为所有取消操作都不释放 KV。重新接收输入时，必须保证已计算 token、未计算输入和缓存位置一致。
+
+这与单纯把 Encoder、Thinker 和 Talker 拆成不同 Stage 不同：Stage DAG 解决计算依赖；Session-aware Runtime 解决这些 Stage 如何在持续交互中保存与推进状态。
+
+### Duplex KV Manager：容量边界不等于 Attention 可见范围
+
+这是 MiniCPM-o 对通用运行时提出的一个很典型的 Correctness 问题。[MRv2 性能设计记录](https://docs.vllm.ai/projects/vllm-omni/en/latest/design/minicpm_o45_mrv2_performance/#duplex-allocation-bounds-and-attention-visibility) 描述了 vLLM 0.33 中的历史问题：用于限制分配规模的窗口被 MRv2 错误解释为普通 sliding-window attention 的屏蔽范围，导致尚有效的历史 block 不可见。修复将 attention mask 与容量限制分开，让 duplex manager 决定实际淘汰。
+
+~~~text
+Allocation bound       → 控制资源预算
+Eviction policy        → 决定哪些历史状态应释放
+Attention visibility   → 决定当前计算可以读取哪些仍有效的 KV
+~~~
+
+三者必须协同，但不是同一个变量。这与我在 SGLang 中排查 DCP KV 索引、DP Health 调度状态和 PP Stream 生命周期时形成的认识一致：调度器与设备执行之间的契约失配，可能在没有模型权重错误的情况下破坏结果。
+
+### Talker 为什么也需要 AR Runtime？
+
+Talker 在 MiniCPM-o 中同样采用自回归生成，只是预测的是语音编码而非文本词表。它有自己的状态、词表、采样与 KV，不应把它理解为一次普通的文本 detokenization。
+
+| 技术 | Thinker | Talker |
+| --- | --- | --- |
+| 自回归目标 | 文本与控制 token | 语音 codec token |
+| KV Cache | 语言模型历史 | 独立声学生成历史 |
+| 输出接口 | 文本、已提交的 hidden states | 已提交的语音编码 |
+| 调度压力 | Prefill、生成与上下文长度 | 频繁的短步执行、音频消费进度 |
+
+因此语义生成与语音生成可以复用 AR Engine 的基本执行机制，但仍需要分别适配。
+
+### K-step 与 DSpark：两种不同的 AR 加速方向
+
+根据上游 [MiniCPM-o MRv2 profiles](https://docs.vllm.ai/projects/vllm-omni/en/latest/design/minicpm_o45_mrv2_performance/) 的 CUDA turn 配置，Talker 可以采用 K-step 连续执行；也可以配置独立 Talker DSpark Draft。前者将连续 codec frame 的计算推进放在更紧凑的执行路径上，后者用候选和验证减少目标模型的生成开销。它们不是同一种算法，即使运行时复用某些基础设施。
+
+~~~text
+普通 AR:      Schedule → Forward → Sample → Schedule → Forward → Sample
+
+K-step:       Schedule → [Forward → Sample → Forward → Sample → ...]
+                           每一步仍依赖上一帧的确认结果
+
+DSpark:       Draft proposals → Target verification → Commit accepted prefix
+                           候选可以并行验证
+~~~
+
+| | K-step | DSpark |
+| --- | --- | --- |
+| 主要减少的开销 | 外层调度、同步及固定执行开销 | 昂贵 Target Forward 的次数 |
+| 是否依赖独立学习式 Draft | 不要求 | 要求 |
+| 核心约束 | 逐步更新采样、位置与 KV | 保持目标分布、正确处理拒绝与接受 |
+| 适用判断 | 每步固定开销是否显著 | 接受长度能否覆盖 Draft 与验证成本 |
+
+截至 2026-12-01 的上述官方文档，Talker DSpark 需要对应声学模型的 Draft checkpoint，且不与 K-step 或 Native Duplex 同时使用；Thinker 的学习式 Draft 也不适用于该文档所述原生 Duplex 请求。不能把普通 Turn 支持推导为全双工支持，更不能将我训练的 Thinker Draft 直接用于 Talker。
+
+### 从 Request State 扩展到 Session State
 
 在常规 Serving 中，连续批处理可以把不同请求的 Prefill 和 Decode 交错执行；全双工则还需要为同一个交互 Session 保存状态，并接收新的输入单元。
 
@@ -356,9 +475,9 @@ Session State =
   + Deadline Slack
 ~~~
 
-这是我的系统分析抽象，不是官方固定数据结构。调度不仅要提高 GPU 利用率，还要处理输入到达、输出积压、取消与打断，以及已生成文本、hidden states、语音 token 之间的一致性。
+这是我的系统分析抽象，不是官方固定数据结构。后续值得验证的问题包括：不同媒体负载下应分配多少计算资源；何时保留或迁移会话状态；如何避免音频积压和过期输出；以及如何在实时性约束下选择 AR 执行策略。
 
-截至 2026-12-01，[SGLang-Omni MiniCPM-o cookbook](https://sgl-project.github.io/sglang-omni/cookbook/minicpm_o.html) 和 [vLLM-Omni Full Duplex API](https://docs.vllm.ai/projects/vllm-omni/en/latest/serving/full_duplex_api/) 已提供该模型的实时会话接口；[vLLM-Omni recipe](https://github.com/vllm-project/vllm-omni/blob/main/recipes/OpenBMB/MiniCPM-o-4_5.md) 描述了 Thinker、Talker、Code2Wav 的执行分工。这里引用的是上游公开实现，不是我在这些框架上完成的全双工 benchmark。
+MiniCPM-o 是推动和验证这些通用能力的典型工作负载，不代表所有相关框架改动均由该模型独立发起。[SGLang-Omni MiniCPM-o cookbook](https://sgl-project.github.io/sglang-omni/cookbook/minicpm_o.html) 与 [vLLM-Omni MiniCPM-o recipe](https://github.com/vllm-project/vllm-omni/blob/main/recipes/OpenBMB/MiniCPM-o-4_5.md) 可用于继续阅读部署实现。本节上游设计分析与第 11 节本人在 llama.cpp-omni / Ascend 上完成的实测工作分开，不宣称我参与了这些 vLLM-Omni 改动。
 
 ### 哪些 LLM Infra 优化可以迁移？哪些需要重新设计？
 
