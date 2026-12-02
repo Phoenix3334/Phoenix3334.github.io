@@ -87,6 +87,15 @@ R_ref = (r × R_P + R_D) / (r + 1)
 
 舍入后与公告的 117.9 元和 318.1 元吻合。这里没有假设额外的 Decode 负载折扣；使用的是公告所列吞吐，而不是另行推断其满载上限。
 
+<p align="center">
+  <a href="/assets/posts/tco-deepseek-revenue.svg" target="_blank" rel="noopener noreferrer">
+    <img src="/assets/posts/tco-deepseek-revenue.svg" width="100%" loading="lazy" alt="两平台按 P/D 资源配比加权的闲时价格折算收入：950DT 117.9 元，SM100 318.1 元">
+  </a>
+</p>
+
+*图 1 · 950DT 与 SM100 的 Prefill / Decode 卡时收入贡献（按 P/D 卡数加权）。*
+
+
 这也说明为什么高 Cache Hit 对生产服务至关重要。950DT 的 929.6K 逻辑输入 TPS 中，按 2.8% 未命中率推算约 26.03K TPS 是未命中输入；大量逻辑输入能复用历史状态，但按相应的低价计费。若改变命中率，既要改变计费结构，也要重新测量 Prefill 服务能力、存储与网络压力，不能把 929.6K TPS 固定住、只修改售价来推算利润。
 
 **117.9 元是按公开价格及参考工作点折算的收入率，不是已确认的每自然卡时到账收入。** 免费流量、折扣、请求失败、峰谷波动以及其他资源池的成本，都需要另行核算。
@@ -145,6 +154,15 @@ R_P(h) = 3,600 × a_P × Q_logical(h) × p_in(h) / 1,000,000
 | 97.2% | 929,643 | ¥0.04744 | ¥127.01 |
 
 最后一行用公告舍入后的未命中吞吐反推，逻辑输入 TPS 约为 929,643，与公告的 929,600 基本一致；折算收入约为 127.01 元/卡时，与上一节复算吻合。
+
+<p align="center">
+  <a href="/assets/posts/tco-deepseek-cache-economics.svg" target="_blank" rel="noopener noreferrer">
+    <img src="/assets/posts/tco-deepseek-cache-economics.svg" width="100%" loading="lazy" alt="缓存命中率提高时，加权输入售价下降，而在未命中吞吐固定且需求充足的假设下，Prefill 卡时折算收入上升">
+  </a>
+</p>
+
+*图 2 · 缓存命中率的价格效应与产能效应；固定未命中吞吐的理想化模型，不是利润预测。*
+
 
 为什么价格降低，卡时收入却可能增加？因为在这个理想模型中，未命中 Token 的计算量和对应收入不变，而缓存命中的逻辑 Token 数随服务容量增加，哪怕每个命中 Token 只收很少的钱，也能形成额外收入。从零命中到 97.2% 命中，模型中的逻辑输入产能放大约 35.71 倍，而 Prefill 卡时收入只放大约 1.69 倍。**35.71 倍不是实际硬件加速比，1.69 倍也不是全服务收入增长率。** 它们只是固定未命中计算能力、需求足够且无其他瓶颈条件下的敏感性结果。
 
@@ -300,6 +318,15 @@ C_SM100 / C_950DT
 | ¥60 | 1.48× |
 
 低于 1 表示 SM100 的成本/参考收入比更低，高于 1 则表示 950DT 更低。这不是市场报价，也不是对任一平台实际盈利能力的判断。
+
+<p align="center">
+  <a href="/assets/posts/tco-deepseek-break-even.svg" target="_blank" rel="noopener noreferrer">
+    <img src="/assets/posts/tco-deepseek-break-even.svg" width="100%" loading="lazy" alt="SM100卡时成本40.47元的经济性临界点，以及950DT收入实现系数与静态回收期的关系">
+  </a>
+</p>
+
+*图 3 · 左：同等收入实现系数下的 TCO 临界点；右：静态投资回收期随收入实现系数变化。两侧均为情景测算。*
+
 
 若关注物理产出，还可以将 Decode 吞吐换算成整个 P/D 资源池的输出吞吐：950DT 为 7,409 / 2.24 ≈ 3,308 tok/s/卡，SM100 为 17,840 / 2 ≈ 8,920 tok/s/卡。950DT 在 15 元/卡时、参考工作点持续交付的假设下，每百万输出 Token 对应的全 P/D 池成本约为 1.26 元；若有效产出只有参考值的 80%，则约 1.57 元。这个口径把全部 P/D 成本摊给输出，没有给输入单独分配成本，也未验证每条请求都达到同一 SLO，因此不能直接与输出 API 单价相减得出利润。
 
