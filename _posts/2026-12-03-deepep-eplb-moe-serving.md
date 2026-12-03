@@ -18,8 +18,8 @@ permalink: /blog/2026/12/03/deepep-eplb-moe-serving/
 本文从训练到 Serving 建立完整的系统视角。训练部分参考 Hugging Face / Nanotron 的 [The Ultra-Scale Playbook](https://huggingface.co/spaces/nanotron/ultrascale-playbook?section=gradient_accumulation)，通信部分区分经典 DeepEP V1 与 V2，最后回到真实实验、部署选型和性能工程。训练机制是技术综述，不代表本文完成了对应规模的 MoE 训练实测。
 
 <figure class="technical-figure overview-figure">
-  <a class="figure-image" href="/assets/posts/moe-training-serving-map.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/moe-training-serving-map.svg" alt="MoE 系统总览：模型和并行组、训练与推理生命周期、EPLB 控制面、DeepEP 与 MegaMoE 执行路径、硬件通信及 V4.1 性能验证" decoding="async"></a>
-  <figcaption><span class="figure-number">总览图</span><span>从模型结构到服务指标：沿计算、通信与控制三个维度理解 MoE。后续各章分别展开。</span><a class="figure-expand" href="/assets/posts/moe-training-serving-map.svg" target="_blank" rel="noopener noreferrer">查看原图 ↗</a></figcaption>
+  <a class="figure-image" href="/assets/posts/moe-training-serving-overview-research.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/moe-training-serving-overview-research.svg" alt="MoE 系统总览：模型和并行组、训练与推理生命周期、EPLB 控制面、DeepEP 与 MegaMoE 执行路径、硬件通信及 V4.1 性能验证" decoding="async"></a>
+  <figcaption><span class="figure-number">总览图</span><span>从模型结构到服务指标：沿计算、通信与控制三个维度理解 MoE。后续各章分别展开。</span><a class="figure-expand" href="/assets/posts/moe-training-serving-overview-research.svg" target="_blank" rel="noopener noreferrer">查看高清图 ↗</a><a class="figure-expand" href="/assets/posts/moe-training-serving-map.svg" target="_blank" rel="noopener noreferrer">详细架构图 ↗</a></figcaption>
 </figure>
 
 <div class="reading-route" aria-label="文章结构">
