@@ -1,45 +1,48 @@
 ---
 layout: post
 longform: true
+editorial_focus: true
 title: "从 MoE 训练到推理：DeepEP、EPLB 与大规模专家并行"
 date: 2026-12-03 12:00:00 +0800
 lang: zh-CN
-summary: "从训练并行、Gradient Accumulation 和 EP 的前后向通信出发，串联 DP Attention、DeepEP Normal/Low-Latency、PD 分离、EPLB 专家布局、MegaMoE 通算融合，并用 DeepSeek-V4.1-Flash 公开实验解释为何负载均衡不等于服务吞吐提升。"
-tags: [MoE, Distributed-Training, LLM-Inference, Expert-Parallelism, DeepEP, EPLB, SGLang, Performance-Engineering]
+summary: "理解 MoE 的训练与推理执行链、DeepEP 的 P/D 通信路径及 EPLB 的物理专家布局，并以 V4.1-Flash 实测分析负载均衡与端到端性能的关系。"
+tags: [MoE, DeepEP, EPLB, LLM-Inference, Distributed-Training]
 permalink: /blog/2026/12/03/deepep-eplb-moe-serving/
 ---
 
-在做 DeepSeek-V4.1-Flash 的 Prefill 性能分析时，我遇到一个值得展开的问题：冻结专家布局后，Rank token-count CV 从 0.149 降到 0.047，报告的 MegaMoE 平均耗时从 7512 μs 降到 7180 μs，但服务输入吞吐只提升 0.95%。进一步增加冗余专家并使用 Dynamic Dispatch，吞吐仍只增加约 1%；在线 EPLB 在该次测试中反而下降 3.77%。
+<div class="focus-lead" markdown="1">
 
-原始公开记录见 [SGLang RFC #44697](https://github.com/sgl-project/sglang/issues/44697)。这不说明 EPLB 普遍无效，而是说明不能只凭 Expert Heatmap 或 Rank CV 判断系统优化空间。
+**核心问题：为什么专家负载已经均衡，Serving 吞吐却没有同比提升？**
 
-**模型结构决定专家计算需求；训练并行决定如何分配参数、激活和梯度；EP 决定专家权重放在哪里；EPLB 决定物理布局和副本；DeepEP 决定 Token 如何流动；MegaMoE 决定通信和计算如何共同执行；PD 分离允许针对不同服务阶段独立优化。**
+在 DeepSeek-V4.1-Flash 长上下文 Prefill 实验中，冻结专家布局显著改善 Rank 负载，但端到端收益只有约 1%。这正是理解 MoE 系统时必须区分的三个层次：**路由与布局、通信与计算、服务关键路径。**
 
-本文从训练到 Serving 建立完整的系统视角。训练部分参考 Hugging Face / Nanotron 的 [The Ultra-Scale Playbook](https://huggingface.co/spaces/nanotron/ultrascale-playbook?section=gradient_accumulation)，通信部分区分经典 DeepEP V1 与 V2，最后回到真实实验、部署选型和性能工程。训练机制是技术综述，不代表本文完成了对应规模的 MoE 训练实测。
+</div>
+
+<div class="focus-evidence" aria-label="核心实验结果">
+  <div><span>Rank-count CV</span><strong>−68.5%</strong><small>0.149 → 0.047</small></div>
+  <div><span>MegaMoE 平均耗时</span><strong>−4.42%</strong><small>7512 → 7180 μs</small></div>
+  <div><span>Input throughput</span><strong>+0.95%</strong><small>369,749 → 373,261 tok/s</small></div>
+</div>
+
+*V4.1-Flash · Frozen static r0 · [SGLang RFC #44697](https://github.com/sgl-project/sglang/issues/44697) · 11 月 5 日独立观测；不是严格的因果分解。*
+
+<div class="focus-jumps" aria-label="核心阅读">
+  <span>核心阅读</span><a href="#part-ii">DeepEP / P-D 通信</a><a href="#part-iii">EPLB / MegaMoE</a><a href="#part-iv">V4.1 性能实测</a>
+</div>
+
+本文从模型结构与训练并行出发，说明 EP 为何需要 All-to-All，再解释 DeepEP 的两种通信路径、EPLB 的物理专家布局及 MegaMoE 的融合执行。训练基础参考 Hugging Face / Nanotron 的 [Ultra-Scale Playbook](https://huggingface.co/spaces/nanotron/ultrascale-playbook?section=gradient_accumulation)，训练部分为技术综述而非本人的大规模 MoE 训练实测。DeepEP V1 与 V2 分开讨论。
+
 
 <figure class="technical-figure overview-figure">
   <a class="figure-image" href="/assets/posts/moe-training-serving-overview-research.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/moe-training-serving-overview-research.svg" alt="MoE 系统总览：模型和并行组、训练与推理生命周期、EPLB 控制面、DeepEP 与 MegaMoE 执行路径、硬件通信及 V4.1 性能验证" decoding="async"></a>
   <figcaption><span class="figure-number">总览图</span><span>从模型结构到服务指标：沿计算、通信与控制三个维度理解 MoE。后续各章分别展开。</span><a class="figure-expand" href="/assets/posts/moe-training-serving-overview-research.svg" target="_blank" rel="noopener noreferrer">查看高清图 ↗</a><a class="figure-expand" href="/assets/posts/moe-training-serving-map.svg" target="_blank" rel="noopener noreferrer">详细架构图 ↗</a></figcaption>
 </figure>
 
-<div class="reading-route" aria-label="文章结构">
-  <div class="reading-route-label">READING MAP <span>全文五篇章 · 20 节 · 8 图</span></div>
-  <ol>
-    <li><a href="#part-i"><span class="route-index">I</span><strong>模型结构与分布式训练</strong><span class="route-range">01–03</span></a></li>
-    <li><a href="#part-ii"><span class="route-index">II</span><strong>专家通信与 P/D 分离</strong><span class="route-range">04–08</span></a></li>
-    <li><a href="#part-iii"><span class="route-index">III</span><strong>专家均衡与通算融合</strong><span class="route-range">09–13</span></a></li>
-    <li><a href="#part-iv"><span class="route-index">IV</span><strong>实测证据与性能诊断</strong><span class="route-range">14–17</span></a></li>
-    <li><a href="#part-v"><span class="route-index">V</span><strong>系统演进与部署选型</strong><span class="route-range">18–20</span></a></li>
-  </ol>
-</div>
+<div class="focus-kicker">01 / FOUNDATIONS</div>
+<h2 id="part-i" class="focus-chapter">训练基础：为什么 MoE 需要 EP</h2>
+<p class="focus-chapter-deck">训练切分参数、激活与梯度；EP 切分专家权重，但每个 microbatch 仍需要完整的专家前后向通信。</p>
 
-<div class="chapter-divider" id="part-i" data-chapter="I · 模型结构与分布式训练">
-  <span class="chapter-index">PART I</span>
-  <div><span class="chapter-name">模型结构与分布式训练</span><span class="chapter-subtitle">MoE / Parallelism / Gradient Accumulation</span></div>
-  <span class="chapter-range">01–03</span>
-</div>
-
-## 1. 模型结构：MoE 为什么需要分布式系统？
+### 1. 模型结构：MoE 为什么需要分布式系统？
 
 标准 Transformer Block 包含 Attention 与 FFN。Dense FFN 的所有 Token 经过同一组权重；MoE 则由 Router 根据 Token 的 Hidden States 选择 Top-K 个 Routed Experts。
 
@@ -65,7 +68,7 @@ Expert Parallelism（EP）将不同专家分布在不同设备。假设有 384 �
 
 EP 扩大意味着每卡权重驻留下降，但通信域扩大、专家计算粒度与 Rank 负载分布也发生变化。EP 不是越大越好。
 
-## 2. 从 Ultra-Scale Playbook 理解训练的五种并行
+### 2. 从 Ultra-Scale Playbook 理解训练并行
 
 训练首先面临模型参数、梯度、Optimizer State、Activation 和临时 Buffer 的显存需求；还要解决 Forward、Backward 和参数更新的执行效率。不同并行策略实际上在切分不同的张量或计算轴。
 
@@ -80,7 +83,7 @@ EP 扩大意味着每卡权重驻留下降，但通信域扩大、专家计算�
 
 SP/CP 的具体含义依实现而异；这里采用 Megatron 风格的常见区分。训练时的 DP 是参数副本上的数据并行，而 Serving 的 DP Attention 可以管理独立的请求与 KV Cache，不意味着每步执行训练式梯度同步。
 
-### 2.1 Gradient Accumulation：为什么不能直接把 Global Batch 塞进显存？
+#### 2.1 Gradient Accumulation：为什么不能直接把 Global Batch 塞进显存？
 
 如果一个 DP replica 每次 Forward/Backward 处理 b 个样本，累积 G 个 microbatch 后执行一次 Optimizer Step，DP 副本数为 D，则全局样本批量通常为：
 
@@ -94,7 +97,7 @@ Global Batch Size = b × G × D
 
 Gradient Accumulation 与 PP 的 microbatch 也不是同一个抽象层：前者控制一次参数更新聚合多少梯度，后者通过流水线调度让各 stage 尽量持续工作。二者经常共同使用。以理想均匀 stage 的 GPipe 为例，M 个 microbatch、P 个 stage 时，流水效率可粗略写为 M/(M+P-1)；实际还受 1F1B、交错调度、激活重计算和 stage imbalance 影响。
 
-### 2.2 ZeRO、FSDP 与训练显存
+#### 2.2 ZeRO、FSDP 与训练显存
 
 以一组参数量为 N 的普通 BF16 训练副本为例，若使用 BF16 权重和梯度、FP32 master weights 以及 FP32 Adam 一阶、二阶状态，一个常见粗略估算是 2+2+4+4+4=16 字节/参数。实际依实现、精度、优化器、状态 offload 和梯度累积格式而变，且不包括激活等其他内存。
 
@@ -108,13 +111,13 @@ ZeRO 通过分片降低 DP 副本上的冗余，但 Stage 3 等策略需要在�
 
 EP 切分的是专家权重；ZeRO/FSDP 切分的是同一逻辑参数集合的训练状态。MoE 中 Dense 参数与 Expert 参数可能使用不同的 DP 同步组。两个 Rank 持有不同专家时，不应把它们当作同一参数的副本直接 AllReduce 梯度。只有持有相同逻辑参数的 replica 才需要相应的梯度同步或分片。
 
-### 2.3 组合并行：为什么 DP × TP × PP × EP 不总等于 World Size？
+#### 2.3 组合并行：为什么 DP × TP × PP × EP 不总等于 World Size？
 
 在简单正交 mesh 中，可以用各维度大小的乘积描述总进程数；但 EP 经常与 Dense DP 域重叠，或被实现为 DP 域的子组。MoE 层和 Dense 层的 process group 构造也可能不同。不能机械地把所有参数相乘。
 
 例如在 8 卡上，Dense 部分可以使用 8 个数据处理 Rank，而 MoE 部分建立 EP8 域：不同 Rank 处理不同输入，但在 MoE 层跨 Rank 交换 Token。同一组设备同时扮演不同并行角色。若再建立多个 EP replica，就需要区分 expert-data-parallel group 与 dense-data-parallel group。具体配置必须根据 Megatron、DeepSpeed、Nanotron 或推理框架的并行组定义验证。
 
-## 3. MoE 训练：Forward 和 Backward 分别如何通信？
+### 3. MoE 训练：Forward 和 Backward 分别如何通信？
 
 训练中的 EP 同样需要 Token Dispatch、Expert GEMM 与 Combine，但额外存在反向计算和梯度通信。
 
@@ -127,7 +130,7 @@ EP 切分的是专家权重；ZeRO/FSDP 切分的是同一逻辑参数集合的�
 
 梯度累积 G 次并不会让 EP All-to-All 只运行一次。每个 microbatch 都需要完成其前后向数据依赖；能够延迟或合并的是适用的 replica 梯度同步。Activation Checkpointing 可能重新执行部分 Forward，因此还可能带来额外通信和计算。
 
-### 3.1 训练的 Router Load Balance 与推理 EPLB 不同
+#### 3.1 训练的 Router Load Balance 与推理 EPLB 不同
 
 训练中负载不均衡还关系到专家学习是否充分：少数专家可能过载，其他专家训练信号不足。常见处理包括 Auxiliary Load Balancing Loss、专家容量约束、token dropping 或 dropless 路由，以及 DeepSeek-V3 的 auxiliary-loss-free bias balancing 等。
 
@@ -143,19 +146,17 @@ EP 切分的是专家权重；ZeRO/FSDP 切分的是同一逻辑参数集合的�
 
 训练中的专家冗余若对应同一个可训练参数，还必须保证副本梯度与参数更新一致，不能直接照搬推理的专家复制机制。
 
-### 3.2 训练与推理为什么共享 DeepEP，却不使用同一套优化目标？
+#### 3.2 训练与推理为什么共享 DeepEP，却不使用同一套优化目标？
 
 训练常关注有效训练 Token/s、MFU、step time、收敛质量和分布式扩展效率；推理更关注 TTFT、TPOT、Goodput、显存容量与稳定性。训练需要保存或重计算激活、计算梯度、更新参数；推理无需梯度和优化器状态，却需要长期管理 KV Cache、序列状态及请求生命周期。
 
 训练的 forward / backward Token Batch 较大，通常偏向高吞吐通信；推理 Prefill 具有相似的大批量前向特征，而 Decode 往往更加延迟敏感。不能只因为同样叫 EP，就假设训练、Prefill、Decode 的最佳通信路径相同。
 
-<div class="chapter-divider" id="part-ii" data-chapter="II · 专家通信与 P/D 分离">
-  <span class="chapter-index">PART II</span>
-  <div><span class="chapter-name">专家通信与 P/D 分离</span><span class="chapter-subtitle">DP Attention / DeepEP / RDMA</span></div>
-  <span class="chapter-range">04–08</span>
-</div>
+<div class="focus-kicker">02 / COMMUNICATION</div>
+<h2 id="part-ii" class="focus-chapter">DeepEP：P/D 为什么采用不同通信路径</h2>
+<p class="focus-chapter-deck">关键是工作负载差异：Prefill 通常更看重带宽与节点局部性，Decode 更看重单步通信延迟。KV 迁移与 MoE A2A 是不同的数据路径。</p>
 
-## 4. DP Attention + EP：Serving 的实际执行链路
+### 4. DP Attention + EP：Serving 的实际执行链路
 
 现代 MoE 推理框架可以在 Attention 阶段使用数据并行，在 MoE 阶段使用专家并行。Attention-DP Rank 管理自己的请求和 KV Cache；Router 决定 Token 的专家选择；EP 通信将激活重新分发至专家所在 Rank，最终回到原始请求所在 Rank。
 
@@ -189,7 +190,7 @@ EP 域内参与者需要遵守通信契约，即使某个 Rank 当步没有本�
 </figure>
 
 
-## 5. 通信基础：All-to-All、Scale-up、Scale-out
+### 5. 通信基础：All-to-All、Scale-up、Scale-out
 
 一次 MoE Dispatch 根据 Top-K 发送激活，并将接收数据组织成专家计算所需的布局。Combine 回传专家结果并按路由权重归并。
 
@@ -210,7 +211,8 @@ Scale-up 是 NVLink/NVSwitch 等高速互连域；Scale-out 是超出该域后�
 
 设备侧发起并不意味着通信不占 GPU 资源。搬运、轮询和协同仍可能消耗 SM、寄存器、HBM 带宽和功耗。通信库要解决的是如何减少这些成本并维持正确的内存顺序，而非仅追求网络峰值带宽。
 
-## 6. DeepEP V1 Normal：面向大 Token Batch 的高吞吐路径
+### 6. DeepEP V1 Normal：面向大 Token Batch 的高吞吐路径
+{: .focus-section }
 
 [DeepEP](https://github.com/deepseek-ai/DeepEP) 是 DeepSeek 开源的高性能通信库。经典 V1 提供针对不同场景设计的 Normal 与 Low-Latency 路径。
 
@@ -222,13 +224,14 @@ Scale-up 是 NVLink/NVSwitch 等高速互连域；Scale-out 是超出该域后�
 </figure>
 
 
-### 6.1 Layout、Notify 与流水线
+#### 6.1 Layout、Notify 与流水线
 
 经典 get_dispatch_layout 等接口根据 Top-K 获得每 Rank、每 RDMA Rank/节点及每专家的 Token 数。通信元数据帮助建立接收偏移与空间，Notify 协调相关状态。实际 RDMA Sender、Forwarder、Receiver 等角色可采用 Warp 分工及流水处理。
 
 Normal 常与 Contiguous Grouped GEMM 配合：将有效 Token 按专家组织，利用 offset、对齐和 padding 信息执行 GEMM。通信布局如果与计算布局不匹配，可能产生额外数据重排和访存。
 
-## 7. DeepEP V1 Low-Latency：面向 Decode 的低延迟路径
+### 7. DeepEP V1 Low-Latency：面向 Decode 的低延迟路径
+{: .focus-section }
 
 普通 Decode 中每个活跃请求每步推进一个 Token，通信启动和同步成本会在每层、每个生成 Step 重复出现。经典 Low-Latency 以直接 RDMA 为重要设计，减少中间转发；可能增加跨机数据副本，但降低通信关键路径上的协议与转发开销。
 
@@ -253,7 +256,7 @@ Prefill 的 V 往往较大，更关注慢链路冗余与有效带宽；Decode �
 
 这不是强制对应关系。大 Decode Batch、小 Prefill Chunk 或不同拓扑可能改变性能交叉点。
 
-## 8. P/D 分离：计算、并行策略与通信模式的解耦
+### 8. P/D 分离：计算、并行策略与通信模式的解耦
 
 [SGLang 96 卡 H100 大规模 EP 部署文章](https://www.lmsys.org/blog/2025-05-05-large-scale-ep/)给出了独立 Prefill 与 Decode 池的参考架构，示意图采用 3 个 Prefill 节点及 9 个 Decode 节点。资源配比不是固定规则，需依业务的输入/输出长度、缓存命中、阶段吞吐与延迟目标计算。
 
@@ -261,13 +264,12 @@ Prefill 的 V 往往较大，更关注慢链路冗余与有效带宽；Decode �
 
 更大的 Decode EP 可以降低每卡专家权重驻留，并在特定 batch/激活分布下减少单步需要访问的专家权重，但也可能增加通信与尾延迟；不能把更大 EP 的收益简化成必然提高 TPS。
 
-<div class="chapter-divider" id="part-iii" data-chapter="III · 专家均衡与通算融合">
-  <span class="chapter-index">PART III</span>
-  <div><span class="chapter-name">专家均衡与通算融合</span><span class="chapter-subtitle">EPLB / Replica Dispatch / MegaMoE</span></div>
-  <span class="chapter-range">09–13</span>
-</div>
+<div class="focus-kicker">03 / LOAD BALANCING & EXECUTION</div>
+<h2 id="part-iii" class="focus-chapter">EPLB：如何消除慢 Rank</h2>
+<p class="focus-chapter-deck">Placement、Replication、Replica Dispatch 是三个独立机制；MegaMoE 优化的是执行路径，而非专家逻辑路由。</p>
 
-## 9. EPLB：通信效率高，不代表专家负载均衡
+### 9. EPLB：通信效率高，不代表专家负载均衡
+{: .focus-section }
 
 假设 8 个专家的 Token assignment 分别为 800、600、400、300、200、200、100、100。在 4 卡顺序布局下，Rank 负载为 1400、700、400、200；平均 675，最重 Rank 约为平均值的 2.07 倍。
 
@@ -279,11 +281,11 @@ MoE Layer 可能受慢 Rank 制约。单看平均算力或者平均网络带宽�
 
 EPLB 可保持逻辑专家选择与权重不变，仅调整物理映射。理论上保持模型函数语义，但不同 kernel、归并顺序等可能引入浮点差异，不能保证逐位相同。
 
-### 9.1 Placement：r0 也能均衡
+#### 9.1 Placement：r0 也能均衡
 
 将热专家与冷专家搭配，Rank 负载可以变成 900、700、600、500，最大值从 1400 降至 900，不增加额外专家权重。这就是 r0（零冗余专家）仍能做 EPLB 的原因。
 
-### 9.2 Replication：拆分无法仅靠重排消除的热点
+#### 9.2 Replication：拆分无法仅靠重排消除的热点
 
 如果一个专家的负载 800 已经超过平均 Rank 负载 675，即使其他专家全部移走，也无法完全均衡。可以复制该专家到另一个 GPU，并对相同权重的副本分流。理想均匀情况下，两个副本各承担 400。
 
@@ -301,7 +303,7 @@ EPLB 可保持逻辑专家选择与权重不变，仅调整物理映射。理论
 
 忽略临时 Buffer 和其他开销。如果 HBM 预算固定，冗余专家可能压缩 KV Cache 容量与最大并发。实际配置还须满足物理槽位的整除、布局、后端兼容性等约束。
 
-## 10. DeepSeek EPLB 算法：复制 + 装箱
+### 10. DeepSeek EPLB 算法：复制 + 装箱
 
 [DeepSeek EPLB](https://github.com/deepseek-ai/EPLB) 参考实现使用启发式负载均衡。设逻辑专家历史负载 w_i，副本数 r_i，理想单位副本负载 w_i/r_i。一个直观贪心算法如下：
 
@@ -321,7 +323,7 @@ minimize max_g sum_{p assigned to g} estimated_load[p]
 
 实际算法不是全局精确最优求解；副本均匀分流也是估计假设。关键元数据包括 physical-to-logical、logical-to-physical 和 replica count，分别描述物理槽位对应的逻辑专家、逻辑专家对应的副本集合与数量。
 
-### 10.1 Hierarchical 与 Global
+#### 10.1 Hierarchical 与 Global
 
 Hierarchical EPLB 先将 expert groups 放置到节点，再在节点内复制热点专家并装箱到 GPU。适合能够利用 Group-Limited Routing 的拓扑：同一组专家保持节点局部性，可以配合 Normal 路径减少跨节点激活传输。
 
@@ -329,7 +331,8 @@ Global EPLB 在更大的 EP 域内复制并放置专家，不优先保持 expert
 
 参考实现根据 expert group、node 数量及相关整除条件选择策略，并不是根据 P/D 标签机械决定。Normal/Low-Latency 是通信模式；Hierarchical/Global 是布局算法；P/D 是 Serving 阶段。三者相互影响但不等同。
 
-## 11. SGLang 工程实现：三个独立的控制轴
+### 11. SGLang 工程实现：三个独立的控制轴
+{: .focus-section }
 
 | 控制轴 | 配置 | 控制内容 |
 | --- | --- | --- |
@@ -357,7 +360,7 @@ Frozen 模式先用代表性负载收集每层专家分布，计算布局，启�
 
 源码入口：[SGLang EPLB 模块](https://github.com/sgl-project/sglang/tree/main/python/sglang/srt/eplb)、[Expert Distribution Recorder](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/eplb/expert_distribution.py)。[PR #48404](https://github.com/sgl-project/sglang/pull/48404) 是实际工程例子：不兼容的 recorder 模式在 rebalance 时可能触发异常，因此在启动阶段验证参数兼容性。正确性优先于性能优化。
 
-## 12. 小 EP、大 EP 与负载粒度
+### 12. 小 EP、大 EP 与负载粒度
 
 假设每 Rank 放 m 个专家，专家负载相互独立、均值和方差相近，则近似有：
 
@@ -372,7 +375,7 @@ m = num_experts / EP_size
 
 Decode 还有一个重要反例：在权重访存主导的场景，路由集中可能减少活跃专家数量，降低每步权重加载量。更均匀的专家路由未必更快，甚至可能增加 HBM 访问。训练模型质量意义上的均衡、推理计算均衡与系统成本均衡不是同一个目标。
 
-## 13. DeepGEMM、MegaMoE、TBO 与 SBO
+### 13. DeepGEMM、MegaMoE、TBO 与 SBO
 
 独立执行路径通常为：
 
@@ -395,17 +398,16 @@ TBO（Two-Batch Overlap）在多个 microbatch 间交错通信和计算；SBO（
 
 Nsight 中独立 NCCL Kernel 占比下降，不代表通信消失。融合 Kernel 内部可能存在网络等待、同步和访存停顿，单个 Kernel 的 elapsed time 也不能等同于纯 GEMM 时间。
 
-<div class="chapter-divider" id="part-iv" data-chapter="IV · 实测证据与性能诊断">
-  <span class="chapter-index">PART IV</span>
-  <div><span class="chapter-name">实测证据与性能诊断</span><span class="chapter-subtitle">V4.1-Flash / Profiling / Runtime</span></div>
-  <span class="chapter-range">14–17</span>
-</div>
+<div class="focus-kicker">04 / MEASUREMENT & EVIDENCE</div>
+<h2 id="part-iv" class="focus-chapter">V4.1 实测：负载均衡不等于吞吐提升</h2>
+<p class="focus-chapter-deck">本篇核心实验：保留两次独立测试及其口径，沿 logical routing、physical load、padded work、kernel time 到 Serving 逐层验证。</p>
 
-## 14. V4.1-Flash 实验：两次独立的公开证据
+### 14. V4.1-Flash 实验：两次独立的公开证据
+{: .focus-section }
 
 以下数据取自我在 [RFC #44697](https://github.com/sgl-project/sglang/issues/44697) 发布的 2026-11-04、2026-11-05 两次研究记录。它们不是一个合并实验，也不是当前 main 的验证。
 
-### 14.1 11 月 4 日：九组真实 Token 物理布局对照
+#### 14.1 11 月 4 日：九组真实 Token 物理布局对照
 
 v0.5.23 deployment build，四张 B30Z/B300-class GPU，同一台八卡主机，TP4 / EP4 / attention-DP4，MegaMoE，CUDA 13.0，真实 ShareGPT 长对话约 64K，C32，output length 1，每组 512 请求；这是 Prefill-dominated ordinary serving，并非真实的双节点 PD 分离。吞吐为 aggregate input tokens/s。
 
@@ -425,7 +427,7 @@ v0.5.23 deployment build，四张 B30Z/B300-class GPU，同一台八卡主机，
 
 较早 random-token campaign 中，64K/C32 基线为 346,800，Frozen static r0/r8 均为 370,600（+6.86%），Online RI=50 static r0/r8 为 351,800/354,600（+1.44%/+2.25%）。随机和真实 Token 的内容来源、客户端准备与统计口径不同，不能把两者相除作为纯内容因素的因果消融。随机流量适合压力探索，不能直接代表生产分布。
 
-### 14.2 Count-balanced 不等于 Cost-balanced
+#### 14.2 Count-balanced 不等于 Cost-balanced
 
 同一次真实 Token 研究还有单独的 instrumented campaign：96 请求，选取 48 个 steady-state passes，BLOCK_M=192 的 padded-work proxy。吞吐来自独立 timing campaign。
 
@@ -446,7 +448,8 @@ padding_ratio = P / max(raw_rank_token_count, 1)
 
 在线 recorder 与 EPLB 的统计 dump 模式在该部署中不兼容，未得到有效 online per-pass CV，不能用 frozen 的 CV 或估算填补缺失值。
 
-### 14.3 11 月 5 日：模拟均衡与真实物理布局
+#### 14.3 11 月 5 日：模拟均衡与真实物理布局
+{: .focus-section }
 
 另一组 v0.5.22-derived deployment recipe 相关研究，4 GPU、TP4 / EP4 / attention-DP4、ShareGPT 约 64K、C32、output length 1。参考 recipe 使用 MegaMoE、CUDA 13.0、global chunk 131072（每 attention-DP rank 32768）、radix cache disabled。真实 follow-up 的 GPU SKU、精确 source SHA、容器 digest 与逐参数对应关系未完整记录，不能把它和 11 月 4 日数据作为跨版本消融；参考 recipe 的 fake-PD 不测量真实跨节点 KV transfer。
 
@@ -477,7 +480,8 @@ r32 同时改变 dispatch 与 redundancy，不能单独识别 32 个副本或 Dy
 
 独立 GPU timeline 报告的四卡 no-traced-activity fraction 约 0.32–0.37%，采样窗口未观察到大于 100 μs 的可见空闲间隔；这不等于 99.6% Tensor Core 利用率，也不排除 Kernel 内等待。另一个 main MegaMoE kernel elapsed duration 图（BLOCK_M=240）中，random_base 约 8.1–8.7 ms，real_base 约 6.9–7.5 ms，real_uniform 约 5.9–7.0 ms。它们包含内部等待，不能当作纯 GEMM 耗时，也不能与前述 BLOCK_M=192 proxy 混为一组。
 
-## 15. 在线 EPLB 什么时候值得做？
+### 15. 在线 EPLB 什么时候值得做？
+{: .focus-section }
 
 设新的布局每 Step 节省 ΔT，下一次重排前可使用 N 步，每步记录开销为 t_rec，布局规划、权重搬运和同步成本分别为 t_plan、t_move、t_sync：
 
@@ -495,7 +499,7 @@ N_break_even = (t_plan+t_move+t_sync)/(ΔT-t_rec)
 
 可以采用多时间尺度控制：每 Step 做副本选择，每个统计窗口估计热度，较慢周期更新物理布局，更长期才改变 EP Size、P/D Ratio 或 GPU 资源配置。以 Goodput、尾延迟和容量为目标，比单纯按固定间隔追求 CV 最小更合理。
 
-## 16. 性能分析：从专家热度到 Serving Goodput
+### 16. 性能分析：从专家热度到 Serving Goodput
 
 完整的测量链应该是：
 
@@ -524,7 +528,7 @@ CV 下降但 tile work 不变：raw counts 可能不是成本模型。Tile work 
 
 建议用固定 frozen input_ids、相同请求供给策略与 cache policy、相同并行拓扑和引擎版本，分开 timing pass 与 profiling pass，进行重复配对 A/B。在线 layout 必须保存每个统计窗口对应的 mapping，而不是用最终 map 回溯历史；带副本时逻辑计数也不能代替物理执行计数。
 
-## 17. Speculative Decoding、CUDA Graph 与通信容量契约
+### 17. Speculative Decoding、CUDA Graph 与通信容量契约
 
 普通自回归每请求每步通常推进一个 Token；投机解码的 Target Verify 可能同时处理多个位置。若某种固定长度验证模式每请求验证 K+1 个位置，B 个请求对应 B×(K+1) 个位置。B=128、K=5 时为 768；这只是简化的总验证位置数，实际每 Rank dispatch 数要根据 DP 划分、算法、padding 和 graph bucket 判断。
 
@@ -532,13 +536,11 @@ DeepEP V1 Low-Latency 中类似 num_max_dispatch_tokens_per_rank 的容量参数
 
 这种 Runtime 耦合也解释了为什么非均匀 speculative verify 可能暴露底层 Kernel 或通信正确性问题，但不能仅因为某个问题在投机路径中出现就归因于投机算法本身。参见 [DSpark 与 Runtime Correctness](/blog/2026/11/24/dspark-sps-runtime-correctness/)。
 
-<div class="chapter-divider" id="part-v" data-chapter="V · 系统演进与部署选型">
-  <span class="chapter-index">PART V</span>
-  <div><span class="chapter-name">系统演进与部署选型</span><span class="chapter-subtitle">DeepEP V2 / Goodput / Scheduling</span></div>
-  <span class="chapter-range">18–20</span>
-</div>
+<div class="focus-kicker">05 / SYSTEM DESIGN</div>
+<h2 id="part-v" class="focus-chapter">部署选型：从组件优化到系统收益</h2>
+<p class="focus-chapter-deck">结合实际通信域、显存预算、P/D 工作负载及 SLO，选择 EP、通信后端与重平衡策略。</p>
 
-## 18. DeepEP V2 与更大通信域
+### 18. DeepEP V2 与更大通信域
 
 本文前面的 Normal/Low-Latency 专用路径描述针对经典 V1，不应该直接视为 V2 当前 API。
 
@@ -553,7 +555,7 @@ DeepEP V1 Low-Latency 中类似 num_max_dispatch_tokens_per_rank 的容量参数
 
 接口统一不意味着 P/D 工作负载变得相同。实际选择仍需基于 Token 数量、硬件、路由局部性、Graph 约束和服务目标。训练框架也在采用新后端，例如 [DeepSpeed AutoEP](https://github.com/deepspeedai/DeepSpeed/blob/master/docs/code-docs/source/autoep.rst) 文档描述了 DeepEP V2 的相关支持和版本要求，不能假设所有 DeepSpeed 或 Nanotron 版本均已集成。
 
-## 19. 生产选型：什么时候使用大 EP、EPLB 或 MegaMoE？
+### 19. 生产选型：什么时候使用大 EP、EPLB 或 MegaMoE？
 
 | 场景 | 优先分析项 |
 | --- | --- |
@@ -567,7 +569,7 @@ DeepEP V1 Low-Latency 中类似 num_max_dispatch_tokens_per_rank 的容量参数
 
 从服务经济性看，冗余专家的价值需要以满足 SLO 的实际 Goodput 衡量。如果通过额外 HBM 获得较低 TPOT，却降低了可容纳的活跃请求数，就需要在并发、吞吐和成本中重新寻找最优工作点。P/D 资源比也应以阶段请求服务率推算，而不是直接相除两种 TPS。参见 [从推理压测到 TCO（二）](/blog/2026/12/02/deepseek-serving-tco/)。
 
-## 20. 总结：从训练并行到 Runtime-State-Aware Serving
+### 20. 总结：从训练并行到 Runtime-State-Aware Serving
 
 训练的核心是把参数、数据、激活、梯度与优化器状态正确地分配给并行组。推理继承了模型执行所需的专家通信，但取消了 backward 与 optimizer step，转而管理请求、KV Cache、并发与时延预算。两者共享底层矩阵和通信能力，却具有不同的时间尺度与目标函数。
 
