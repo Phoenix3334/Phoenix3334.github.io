@@ -10,25 +10,13 @@ tags: [MoE, DeepEP, EPLB, LLM-Inference, Distributed-Training]
 permalink: /blog/2026/12/03/deepep-eplb-moe-serving/
 ---
 
-<div class="focus-lead" markdown="1">
-
-**核心问题：为什么专家负载已经均衡，Serving 吞吐却没有同比提升？**
-
-在 DeepSeek-V4.1-Flash 长上下文 Prefill 实验中，冻结专家布局显著改善 Rank 负载，但端到端收益只有约 1%。这正是理解 MoE 系统时必须区分的三个层次：**路由与布局、通信与计算、服务关键路径。**
-
+<div class="focus-lead">
+  <p>从模型结构、训练并行到专家通信与 Serving，本文重点解释 <strong>DeepEP 的 P/D 路径、EPLB 的专家布局，以及为什么负载均衡不等于端到端加速。</strong></p>
 </div>
 
-<div class="focus-evidence" aria-label="核心实验结果">
-  <div><span>Rank-count CV</span><strong>−68.5%</strong><small>0.149 → 0.047</small></div>
-  <div><span>MegaMoE 平均耗时</span><strong>−4.42%</strong><small>7512 → 7180 μs</small></div>
-  <div><span>Input throughput</span><strong>+0.95%</strong><small>369,749 → 373,261 tok/s</small></div>
-</div>
-
-*V4.1-Flash · Frozen static r0 · [SGLang RFC #44697](https://github.com/sgl-project/sglang/issues/44697) · 11 月 5 日独立观测；不是严格的因果分解。*
-
-<div class="focus-jumps" aria-label="核心阅读">
-  <span>核心阅读</span><a href="#part-ii">DeepEP / P-D 通信</a><a href="#part-iii">EPLB / MegaMoE</a><a href="#part-iv">V4.1 性能实测</a>
-</div>
+<nav class="focus-jumps" aria-label="快速跳转">
+  <a href="#part-i">训练基础</a><a href="#part-ii">DeepEP / P-D</a><a href="#part-iii">EPLB / MegaMoE</a><a href="#part-iv">V4.1 实测</a><a href="#part-v">部署选型</a>
+</nav>
 
 本文从模型结构与训练并行出发，说明 EP 为何需要 All-to-All，再解释 DeepEP 的两种通信路径、EPLB 的物理专家布局及 MegaMoE 的融合执行。训练基础参考 Hugging Face / Nanotron 的 [Ultra-Scale Playbook](https://huggingface.co/spaces/nanotron/ultrascale-playbook?section=gradient_accumulation)，训练部分为技术综述而非本人的大规模 MoE 训练实测。DeepEP V1 与 V2 分开讨论。
 
@@ -401,6 +389,15 @@ Nsight 中独立 NCCL Kernel 占比下降，不代表通信消失。融合 Kerne
 <div class="focus-kicker">04 / MEASUREMENT & EVIDENCE</div>
 <h2 id="part-iv" class="focus-chapter">V4.1 实测：负载均衡不等于吞吐提升</h2>
 <p class="focus-chapter-deck">本篇核心实验：保留两次独立测试及其口径，沿 logical routing、physical load、padded work、kernel time 到 Serving 逐层验证。</p>
+
+<div class="focus-evidence" aria-label="核心实验结果">
+  <div><span>Rank-count CV</span><strong>−68.5%</strong><small>0.149 → 0.047</small></div>
+  <div><span>MegaMoE 平均耗时</span><strong>−4.42%</strong><small>7512 → 7180 μs</small></div>
+  <div><span>Input throughput</span><strong>+0.95%</strong><small>369,749 → 373,261 tok/s</small></div>
+</div>
+
+*V4.1-Flash · Frozen static r0 · [SGLang RFC #44697](https://github.com/sgl-project/sglang/issues/44697) · 11 月 5 日独立观测；不是严格的因果分解。*
+
 
 ### 14. V4.1-Flash 实验：两次独立的公开证据
 {: .focus-section }
