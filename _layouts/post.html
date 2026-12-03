@@ -80,7 +80,7 @@ layout: blog
 
   // The rendered Markdown already has IDs in Jekyll/Kramdown in most cases.
   // Preserve these IDs so existing deep links stay valid.
-  var headings = Array.from(article.querySelectorAll(isEditorial ? "h2" : "h2, h3"));
+  var headings = Array.from(article.querySelectorAll(isEditorial ? "h2, h3, h4" : "h2, h3"));
   if (headings.length < 2) return;
 
   var seen = new Set();
@@ -101,6 +101,45 @@ layout: blog
     if (!nav) return;
     var list = document.createElement("ol");
     list.className = "toc-list";
+    if (isEditorial) {
+      var sublist = null;
+      headings.forEach(function (heading) {
+        var li = document.createElement("li");
+        var link = document.createElement("a");
+        link.href = "#" + encodeURIComponent(heading.id);
+        link.textContent = (heading.textContent || "").trim();
+        link.dataset.target = heading.id;
+        if (heading.tagName === "H2") {
+          li.className = "toc-part";
+          if (heading.classList.contains("focus-chapter")) {
+            var details = document.createElement("details");
+            details.className = "toc-part-details";
+            details.dataset.chapter = heading.id;
+            var summary = document.createElement("summary");
+            summary.appendChild(link);
+            details.appendChild(summary);
+            sublist = document.createElement("ol");
+            sublist.className = "toc-part-items";
+            details.appendChild(sublist);
+            li.appendChild(details);
+            link.addEventListener("click", function (event) {
+              event.stopPropagation();
+              details.open = true;
+            });
+          } else {
+            li.appendChild(link);
+            sublist = null;
+          }
+          list.appendChild(li);
+        } else {
+          li.className = heading.tagName === "H4" ? "toc-depth-4" : "toc-depth-3";
+          li.appendChild(link);
+          (sublist || list).appendChild(li);
+        }
+      });
+      nav.appendChild(list);
+      return;
+    }
     headings.forEach(function (heading) {
       var marker = heading.previousElementSibling;
       if (isLongform && marker && marker.classList.contains("chapter-divider")) {
@@ -124,14 +163,21 @@ layout: blog
   populate("#toc-desktop");
   populate("#toc-mobile");
   var sectionCount = isEditorial ? headings.filter(function (h) { return h.classList.contains("focus-chapter"); }).length : isLongform ? headings.filter(function (h) { return h.tagName === "H2" && /^\d+\./.test(h.textContent.trim()); }).length : headings.length;
-  document.getElementById("toc-count-desktop").textContent = sectionCount + (isEditorial ? " chapters" : " sections");
-  document.getElementById("toc-count-mobile").textContent = sectionCount + (isEditorial ? " 章" : " 节");
+  document.getElementById("toc-count-desktop").textContent = isEditorial ? "5 章 · 20 节" : sectionCount + " sections";
+  document.getElementById("toc-count-mobile").textContent = isEditorial ? "5 章 · 20 节" : sectionCount + " 节";
   container.classList.add("toc-ready");
 
   var links = Array.from(container.querySelectorAll(".toc-list a"));
   var activeId = null;
+  var activeChapter = null;
+  var header = document.querySelector(".site-header");
+  function setHeaderOffset() {
+    if (isEditorial && header) container.style.setProperty("--reading-header", Math.ceil(header.getBoundingClientRect().height) + "px");
+  }
+  setHeaderOffset();
+  if (isEditorial && header && typeof ResizeObserver === "function") new ResizeObserver(setHeaderOffset).observe(header);
   function updateActive() {
-    var threshold = 160;
+    var threshold = isEditorial && header ? header.getBoundingClientRect().height + 100 : 160;
     var selected = headings[0].id;
     headings.forEach(function (heading) {
       if (heading.getBoundingClientRect().top <= threshold) selected = heading.id;
@@ -145,12 +191,27 @@ layout: blog
         if (headings[j].id === selected) break;
       }
     }
+    if (isEditorial && parentId !== activeChapter) {
+      activeChapter = parentId;
+      container.querySelectorAll(".toc-part-details").forEach(function (details) {
+        details.open = details.dataset.chapter === parentId;
+      });
+    }
     links.forEach(function (link) {
       var active = link.dataset.target === selected;
       link.classList.toggle("is-active", active);
       if (isLongform) link.classList.toggle("is-parent-active", link.dataset.target === parentId && !active);
       if (active) link.setAttribute("aria-current", "location");
       else link.removeAttribute("aria-current");
+      if (isEditorial && active) {
+        var nav = link.closest("nav");
+        if (nav && nav.clientHeight > 0 && link.getClientRects().length) {
+          var bounds = nav.getBoundingClientRect();
+          var item = link.getBoundingClientRect();
+          if (item.bottom > bounds.bottom - 12) nav.scrollTop += item.bottom - bounds.bottom + 20;
+          else if (item.top < bounds.top + 12) nav.scrollTop -= bounds.top - item.top + 20;
+        }
+      }
     });
   }
   var scheduled = false;
@@ -163,7 +224,7 @@ layout: blog
     });
   }
   window.addEventListener("scroll", scheduleUpdate, { passive: true });
-  window.addEventListener("resize", scheduleUpdate);
+  window.addEventListener("resize", function () { setHeaderOffset(); scheduleUpdate(); });
   window.addEventListener("hashchange", scheduleUpdate);
   links.forEach(function (link) {
     link.addEventListener("click", function () {
