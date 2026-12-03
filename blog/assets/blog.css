@@ -270,3 +270,91 @@ h1,h2,h3{font-family:var(--serif)}
   .site-header .wrap{width:calc(100% - 34px)}
   .site-header nav{gap:18px}
 }
+
+
+/* Longform technical notes — opt-in via page.longform, not a global restyle. */
+.content.post-content-wrap:has(.post-longform){width:min(1320px,calc(100% - 80px))}
+.post-longform{grid-template-columns:minmax(0,900px) minmax(230px,260px);column-gap:56px}
+.post-longform .breadcrumb{padding-top:30px}
+.post-longform .post-header{padding:40px 0 30px}
+.post-longform .post-header h1{font-size:clamp(34px,3.8vw,49px);line-height:1.25;letter-spacing:-.025em;text-wrap:balance}
+.post-longform .post-summary{max-width:810px;font-size:16px;line-height:1.8}
+.post-longform .article-content{padding:30px 0 64px;font-size:16px;line-height:1.85;overflow-wrap:break-word}
+.post-longform .article-content p{margin:0 0 17px}
+.post-longform .article-content h2{font-size:26px;line-height:1.42;margin:38px 0 16px;padding-top:18px;border-top:1px solid var(--line)}
+.post-longform .article-content h3{font-size:20px;line-height:1.45;margin:29px 0 12px}
+.post-longform .article-content h4{font-size:17px;margin:24px 0 10px}
+.post-longform .article-content strong{color:#18232d}
+.post-longform .article-content a:focus-visible,.post-longform .longform-table:focus-visible{outline:2px solid var(--teal);outline-offset:3px}
+.post-longform .reading-route{margin:28px 0 38px;padding:18px 22px;background:#fff;border:1px solid var(--line);border-top:3px solid var(--teal);border-radius:4px}
+.post-longform .reading-route-label{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:11px;font-weight:700;letter-spacing:.12em;color:var(--teal)}
+.post-longform .reading-route-label span{font-size:12px;letter-spacing:0;font-weight:400;color:var(--muted)}
+.post-longform .reading-route ol{list-style:none;margin:11px 0 0;padding:0}
+.post-longform .reading-route li{margin:0;border-top:1px solid #eeece7}
+.post-longform .reading-route li a{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:12px;align-items:center;padding:9px 0;border:0;color:var(--ink);font-size:14px}
+.post-longform .reading-route li a:hover{color:var(--teal)}
+.post-longform .route-index{font-size:12px;color:var(--teal);font-weight:700;letter-spacing:.05em}
+.post-longform .route-range{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.post-longform .chapter-divider{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:18px;align-items:center;margin:48px 0 22px;padding:20px 22px;background:var(--paper2);border-top:2px solid var(--teal);scroll-margin-top:106px}
+.post-longform .chapter-index{font-size:11px;font-weight:700;letter-spacing:.12em;color:var(--teal);white-space:nowrap}
+.post-longform .chapter-name{display:block;font-family:var(--serif);font-weight:700;font-size:23px;line-height:1.35;letter-spacing:-.01em}
+.post-longform .chapter-subtitle{display:block;font-size:12px;line-height:1.5;color:var(--muted);margin-top:5px}
+.post-longform .chapter-range{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.post-longform .chapter-divider+h2{border:0;padding:0;margin-top:25px}
+.post-longform .technical-figure{margin:26px 0 30px;background:#fff;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.post-longform .figure-image{display:block;border:0;line-height:0}
+.post-longform .figure-image img{display:block;width:100%;height:auto;margin:0}
+.post-longform .technical-figure figcaption{display:flex;gap:11px;align-items:baseline;flex-wrap:wrap;padding:12px 16px;border-top:1px solid var(--line);font-size:13px;line-height:1.65;color:#596773}
+.post-longform .figure-number{font-size:12px;font-weight:700;color:var(--teal);white-space:nowrap}
+.post-longform .figure-expand{margin-left:auto;white-space:nowrap;color:var(--teal);border:0;font-size:12px}
+.post-longform .longform-table{width:100%;overflow-x:auto;margin:20px 0 25px;border:1px solid var(--line);border-radius:4px;background:#fff;overscroll-behavior-x:contain}
+.post-longform .longform-table table{display:table;min-width:100%;width:100%;margin:0;overflow:visible;font-size:13.5px;line-height:1.65;font-variant-numeric:tabular-nums}
+.post-longform .longform-table th,.post-longform .longform-table td{white-space:normal;padding:10px 12px;vertical-align:top;overflow-wrap:normal}
+.post-longform .longform-table th{font-weight:700;background:#f1eee8;color:var(--ink)}
+.post-longform .longform-table tr:last-child td{border-bottom:0}
+.post-longform .longform-table tbody tr:nth-child(even){background:#fbfaf7}
+.post-longform .longform-table tbody tr:hover{background:#f4f6f5}
+.post-longform .wide-table table{min-width:780px}
+.post-longform .wide-table th,.post-longform .wide-table td{white-space:nowrap;font-size:13px}
+.post-longform .table-scroll-hint{display:block;text-align:right;font-size:11px;color:var(--muted);margin:19px 0 -14px}
+.post-longform .article-content pre,.post-longform .article-content .highlight{margin:20px 0 24px}
+.post-longform .article-content pre{padding:15px 19px;font-size:14px}
+.post-longform .article-content .language-text .highlight,.post-longform .article-content .language-text pre,.post-longform .article-content .language-plaintext .highlight,.post-longform .article-content .language-plaintext pre{background:#f2f0eb;color:var(--ink)}
+.post-longform .article-content .language-text,.post-longform .article-content .language-plaintext{border-left:3px solid var(--teal)}
+.post-longform .toc-sticky{top:97px;padding-top:24px;max-height:calc(100vh - 116px)}
+.post-longform .toc-sticky nav{padding:8px 0}
+.post-longform .toc-list .toc-chapter{font-size:11px;font-weight:700;line-height:1.5;color:var(--teal);letter-spacing:.01em;margin:15px 0 4px;padding:8px 10px 4px 12px;border-top:1px solid var(--line)}
+.post-longform .toc-list .toc-chapter:first-child{border-top:0;margin-top:0}
+.post-longform .toc-list a{font-size:12px;line-height:1.5;padding:5px 8px 5px 12px}
+.post-longform .toc-list .toc-subsection{font-size:11px;padding:4px 8px 4px 23px;color:#6c7883}
+.post-longform .toc-list a.is-parent-active{color:var(--teal);font-weight:700}
+.post-longform .toc-list a.is-active{color:var(--teal)}
+@media(min-width:1051px) and (max-width:1230px){
+  .post-longform{grid-template-columns:minmax(0,1fr) 220px;column-gap:32px}
+  .content.post-content-wrap:has(.post-longform){width:calc(100% - 48px)}
+}
+@media(max-width:1050px){
+  .content.post-content-wrap:has(.post-longform){width:min(900px,calc(100% - 48px))}
+  .post-longform .mobile-toc-details nav{max-height:min(60vh,480px);overflow-y:auto;overscroll-behavior:contain}
+}
+@media(max-width:720px){
+  .content.post-content-wrap:has(.post-longform){width:calc(100% - 32px)}
+  .post-longform .post-header{padding:28px 0 23px}
+  .post-longform .post-header h1{font-size:32px;line-height:1.3}
+  .post-longform .post-summary{font-size:15px;line-height:1.75}
+  .post-longform .article-content{padding:24px 0 48px;font-size:15.5px;line-height:1.85}
+  .post-longform .article-content h2{font-size:22px;margin-top:32px;padding-top:14px;scroll-margin-top:142px}
+  .post-longform .article-content h3{font-size:18px;margin-top:24px;scroll-margin-top:142px}
+  .post-longform .reading-route{padding:14px 15px;margin:22px 0 30px}
+  .post-longform .reading-route li a{gap:8px;font-size:13px;grid-template-columns:24px minmax(0,1fr) auto}
+  .post-longform .chapter-divider{grid-template-columns:1fr auto;gap:6px 12px;margin:34px 0 17px;padding:15px 16px;scroll-margin-top:142px}
+  .post-longform .chapter-index{grid-column:1/-1}
+  .post-longform .chapter-name{font-size:20px}
+  .post-longform .chapter-subtitle{font-size:11px}
+  .post-longform .technical-figure{margin:22px 0 25px}
+  .post-longform .technical-figure figcaption{padding:10px 12px;font-size:12px;gap:5px 8px}
+  .post-longform .figure-expand{margin-left:0}
+  .post-longform .longform-table table{font-size:13px}
+  .post-longform .longform-table th,.post-longform .longform-table td{padding:8px 9px}
+  .post-longform .article-content pre{font-size:12px;padding:13px 14px}
+}
