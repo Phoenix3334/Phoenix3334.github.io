@@ -1,7 +1,7 @@
 ---
 layout: blog
 ---
-<div class="post-layout{% if page.longform %} post-longform{% endif %}" id="post-top">
+<div class="post-layout{% if page.longform %} post-longform{% endif %}{% if page.editorial_focus %} post-editorial{% endif %}" id="post-top">
   <article class="post">
     <div class="breadcrumb"><a href="{{ '/blog/' | relative_url }}">← 返回文章列表 / All posts</a></div>
     <header class="post-header">
@@ -43,6 +43,7 @@ layout: blog
   if (!container || !article) return;
 
   var isLongform = container.classList.contains("post-longform");
+  var isEditorial = container.classList.contains("post-editorial");
   if (isLongform) {
     Array.from(article.querySelectorAll("table")).forEach(function (table, i) {
       var wrapper = document.createElement("div");
@@ -51,12 +52,27 @@ layout: blog
       wrapper.setAttribute("role", "region");
       wrapper.setAttribute("aria-label", "数据表格 " + (i + 1));
       if (cols >= 5) wrapper.tabIndex = 0;
+      if (isEditorial && /Input tok\/s|Timing input tok\/s|Padded M-block/.test(table.querySelector("thead")?.textContent || "")) {
+        wrapper.classList.add("evidence-table");
+        Array.from(table.querySelectorAll("tbody tr")).forEach(function (row) {
+          var label = (row.cells[0]?.textContent || "").trim();
+          var dispatch = (row.cells[1]?.textContent || "").trim();
+          var redundancy = (row.cells[2]?.textContent || "").trim();
+          if (/^(Production baseline|Baseline|Default)$/.test(label)) row.classList.add("evidence-baseline");
+          if (/^Frozen static r0$/.test(label) || (label === "Frozen" && dispatch === "static" && redundancy === "0")) row.classList.add("evidence-key");
+        });
+      }
       table.parentNode.insertBefore(wrapper, table);
       wrapper.appendChild(table);
       if (cols >= 5) {
         var hint = document.createElement("span");
         hint.className = "table-scroll-hint";
-        hint.textContent = "宽表格 · 可横向滚动查看";
+        hint.textContent = isEditorial ? "横向滚动查看完整数据 →" : "宽表格 · 可横向滚动查看";
+        if (isEditorial) {
+          var checkOverflow = function () { hint.hidden = wrapper.scrollWidth <= wrapper.clientWidth + 2; };
+          if (typeof ResizeObserver === "function") new ResizeObserver(checkOverflow).observe(wrapper);
+          requestAnimationFrame(checkOverflow);
+        }
         wrapper.parentNode.insertBefore(hint, wrapper);
       }
     });
@@ -64,7 +80,7 @@ layout: blog
 
   // The rendered Markdown already has IDs in Jekyll/Kramdown in most cases.
   // Preserve these IDs so existing deep links stay valid.
-  var headings = Array.from(article.querySelectorAll("h2, h3"));
+  var headings = Array.from(article.querySelectorAll(isEditorial ? "h2" : "h2, h3"));
   if (headings.length < 2) return;
 
   var seen = new Set();
@@ -107,9 +123,9 @@ layout: blog
   }
   populate("#toc-desktop");
   populate("#toc-mobile");
-  var sectionCount = isLongform ? headings.filter(function (h) { return h.tagName === "H2" && /^\d+\./.test(h.textContent.trim()); }).length : headings.length;
-  document.getElementById("toc-count-desktop").textContent = sectionCount + " sections";
-  document.getElementById("toc-count-mobile").textContent = sectionCount + " 节";
+  var sectionCount = isEditorial ? headings.filter(function (h) { return h.classList.contains("focus-chapter"); }).length : isLongform ? headings.filter(function (h) { return h.tagName === "H2" && /^\d+\./.test(h.textContent.trim()); }).length : headings.length;
+  document.getElementById("toc-count-desktop").textContent = sectionCount + (isEditorial ? " chapters" : " sections");
+  document.getElementById("toc-count-mobile").textContent = sectionCount + (isEditorial ? " 章" : " 节");
   container.classList.add("toc-ready");
 
   var links = Array.from(container.querySelectorAll(".toc-list a"));
