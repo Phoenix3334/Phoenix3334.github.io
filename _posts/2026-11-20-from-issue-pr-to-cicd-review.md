@@ -16,7 +16,7 @@ AI Coding 让代码生成越来越快，但在训练与推理系统中，一段�
 
 本文于 2026 年 12 月 4 日更新，参考得物技术关于准入准出 Agent 的公开实践，并结合 SGLang 公开 Issue/PR 讨论训推系统的工程挑战。文中的 Agent 架构是个人设想，不代表实习所在公司的内部实现。
 
-<p align="center"><a href="/assets/posts/cicd-issue-pr-review-overview.svg"><img src="/assets/posts/cicd-issue-pr-review-overview.svg" width="100%" alt="Issue、PR、CI、Review、Merge 与部署的工程协作链路"></a></p>
+<p align="center"><a href="/assets/posts/cicd-issue-pr-review-overview.svg?v=20261204b"><img src="/assets/posts/cicd-issue-pr-review-overview.svg?v=20261204b" width="100%" alt="Issue、PR、CI、Review、Merge 与部署的工程协作链路"></a></p>
 
 *图 1 · 工程协作全貌。CI 和 Review 可以并行，Merge 不等于上线。*
 
@@ -94,7 +94,7 @@ DCP A2A Packing 的优化减少细粒度 Triton Program 启动。公开 PR 中�
 
 ## 04 · 分层 CI：把有限的 GPU 预算用在高风险路径
 
-<p align="center"><a href="/assets/posts/cicd-test-evidence-layers.svg"><img src="/assets/posts/cicd-test-evidence-layers.svg" width="100%" alt="静态检查、单测、GPU 集成测试、端到端及性能验证的证据分层"></a></p>
+<p align="center"><a href="/assets/posts/cicd-test-evidence-layers.svg?v=20261204b"><img src="/assets/posts/cicd-test-evidence-layers.svg?v=20261204b" width="100%" alt="静态检查、单测、GPU 集成测试、端到端及性能验证的证据分层"></a></p>
 
 *图 2 · 不同测试提供不同证据，低成本测试不能代替真实设备验证。*
 
@@ -133,7 +133,7 @@ DCP A2A Packing 的优化减少细粒度 Triton Program 启动。公开 PR 中�
 
 在 Triton、TileLang、CUDA 等算子开发中，多个 Agent 可以并行探索 Tiling、Fusion、Warp 配置或流水线方案。如果采用 RSI（Recursive Self-Improvement）式反馈迭代，系统需要持续产生、测试、筛选并修正候选实现。
 
-<p align="center"><a href="/assets/posts/cicd-agent-evaluator-loop.svg"><img src="/assets/posts/cicd-agent-evaluator-loop.svg" width="100%" alt="多 Agent 候选生成、准入门禁、GPU Evaluator、准出验收与反馈闭环"></a></p>
+<p align="center"><a href="/assets/posts/cicd-agent-evaluator-loop.svg?v=20261204b"><img src="/assets/posts/cicd-agent-evaluator-loop.svg?v=20261204b" width="100%" alt="多 Agent 候选生成、准入门禁、GPU Evaluator、准出验收与反馈闭环"></a></p>
 
 *图 3 · 建议的 Agentic CI/CD 架构。候选生成与证据判断解耦；门禁失败进入下一轮修复，而不是直接发布。*
 
