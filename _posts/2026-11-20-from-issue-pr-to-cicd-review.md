@@ -133,30 +133,7 @@ DCP A2A Packing 的优化减少细粒度 Triton Program 启动。公开 PR 中�
 
 在 Triton、TileLang、CUDA 等算子开发中，多个 Agent 可以并行探索 Tiling、Fusion、Warp 配置或流水线方案。如果采用 RSI（Recursive Self-Improvement）式反馈迭代，系统需要持续产生、测试、筛选并修正候选实现。
 
-~~~text
-             Objective + Reference + Constraints
-                           |
-                Parallel Coding Agents
-                           |
-                   Admission Gate
-                  (risk / test plan)
-                           |
-            CI Orchestrator + GPU Scheduler
-                           |
-          Correctness / Microbench / E2E / Stress
-                           |
-               Evidence Store + Evaluator
-                           |
-                Release Gate + Review
-                  /                 \
-          feedback / retry      accepted candidate
-                  |                 |
-            Coding Agents     Merge / Artifact
-                                    |
-                              CD / Observability
-                                    |
-                             New regression case
-~~~
+<p align="center"><a href="/assets/posts/cicd-agent-evaluator-loop.svg"><img src="/assets/posts/cicd-agent-evaluator-loop.svg" width="100%" alt="多 Agent 候选生成、准入门禁、GPU Evaluator、准出验收与反馈闭环"></a></p>
 
 *图 3 · 建议的 Agentic CI/CD 架构。候选生成与证据判断解耦；门禁失败进入下一轮修复，而不是直接发布。*
 

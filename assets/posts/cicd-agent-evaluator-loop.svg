@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 614" role="img" font-family="system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif" fill="#1e293b">
+<defs><marker id="a" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7Z" fill="#64748b"/></marker><marker id="b" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7Z" fill="#b45309"/></marker></defs>
+<rect x="0" y="0" width="720" height="614" rx="14" fill="#fff"/>
+<rect x="195" y="18" width="330" height="58" rx="9" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="360" y="42" text-anchor="middle" font-size="21" font-weight="600">Objective / Reference</text>
+<text x="360" y="65" text-anchor="middle" font-size="16" fill="#475569">性能目标与正确性约束</text>
+<path d="M360 76 V96 H126 V114" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)"/>
+<path d="M360 96 V114" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)"/>
+<path d="M360 96 H594 V114" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)"/>
+<rect x="30" y="115" width="192" height="62" rx="9" fill="#eff6ff" stroke="#60a5fa" stroke-width="1.5"/>
+<text x="126" y="141" text-anchor="middle" font-size="21" font-weight="600">Agent A</text>
+<text x="126" y="164" text-anchor="middle" font-size="16" fill="#475569">Tiling</text>
+<rect x="264" y="115" width="192" height="62" rx="9" fill="#eff6ff" stroke="#60a5fa" stroke-width="1.5"/>
+<text x="360" y="141" text-anchor="middle" font-size="21" font-weight="600">Agent B</text>
+<text x="360" y="164" text-anchor="middle" font-size="16" fill="#475569">Fusion</text>
+<rect x="498" y="115" width="192" height="62" rx="9" fill="#eff6ff" stroke="#60a5fa" stroke-width="1.5"/>
+<text x="594" y="141" text-anchor="middle" font-size="21" font-weight="600">Agent C</text>
+<text x="594" y="164" text-anchor="middle" font-size="16" fill="#475569">Pipeline</text>
+<path d="M126 177 V196 H360 V215" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)"/>
+<path d="M360 177 V196" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M594 177 V196 H360" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="180" y="216" width="360" height="56" rx="9" fill="#fffbeb" stroke="#e5a23b" stroke-width="1.5"/>
+<text x="360" y="239" text-anchor="middle" font-size="21" font-weight="600">Admission Gate</text>
+<text x="360" y="262" text-anchor="middle" font-size="16" fill="#475569">风险识别 / 测试选择</text>
+<path d="M360 272 V293" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)"/>
+<rect x="65" y="294" width="590" height="110" rx="10" fill="#f0fdfa" stroke="#2da99e" stroke-width="1.5"/>
+<text x="360" y="323" text-anchor="middle" font-size="23" font-weight="600">Evaluator · 真实硬件执行</text>
+<text x="360" y="351" text-anchor="middle" font-size="17" fill="#475569">Correctness / Performance / Stability</text>
+<text x="360" y="379" text-anchor="middle" font-size="16" fill="#475569">CI Runner + GPU 资源池 + Benchmark</text>
+<path d="M360 404 V425" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)"/>
+<rect x="180" y="426" width="360" height="62" rx="9" fill="#fffbeb" stroke="#e5a23b" stroke-width="1.5"/>
+<text x="360" y="452" text-anchor="middle" font-size="21" font-weight="600">Release Gate + Review</text>
+<text x="360" y="475" text-anchor="middle" font-size="16" fill="#475569">证据验收 / 独立审批</text>
+<path d="M360 488 V509" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)"/>
+<rect x="180" y="510" width="360" height="56" rx="9" fill="#f0fdf4" stroke="#4ade80" stroke-width="1.5"/>
+<text x="360" y="533" text-anchor="middle" font-size="21" font-weight="600">Accepted Candidate</text>
+<text x="360" y="556" text-anchor="middle" font-size="16" fill="#475569">Merge / Artifact / CD</text>
+<path d="M540 457 H704 V146 H691" fill="none" stroke="#b45309" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 5" marker-end="url(#b)"/>
+<text x="693" y="285" text-anchor="middle" font-size="16" fill="#b45309" transform="rotate(-90 693 285)">失败反馈 / 继续迭代</text>
+<path d="M180 538 H16 V47 H195" fill="none" stroke="#b45309" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 5" marker-end="url(#b)"/>
+<text x="28" y="330" text-anchor="middle" font-size="16" fill="#b45309" transform="rotate(-90 28 330)">线上反馈 / 回归用例</text>
+<text x="360" y="600" text-anchor="middle" font-size="16" fill="#64748b" >候选生成与评估解耦 · 门禁策略独立于 Coding Agent</text>
+</svg>
