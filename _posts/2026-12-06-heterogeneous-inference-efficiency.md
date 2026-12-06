@@ -15,7 +15,7 @@ permalink: /blog/2026/12/06/heterogeneous-inference-efficiency/
 </div>
 
 <nav class="focus-jumps" aria-label="快速跳转">
-  <a href="#heterogeneous">异构计算基础</a><a href="#architecture">架构演进</a><a href="#roofline">存储墙</a><a href="#afd">Attention–FFN</a><a href="#interconnect">异构互连</a><a href="#memory">存储分层</a><a href="#runtime">Runtime</a><a href="#efficiency">算力效能</a><a href="#codesign">Co-design</a>
+  <a href="#heterogeneous">异构计算基础</a><a href="#architecture">架构演进</a><a href="#roofline">存储墙</a><a href="#afd">Attention–FFN</a><a href="#interconnect">异构互连</a><a href="#memory">存储分层</a><a href="#runtime">Runtime</a><a href="#efficiency">算力效能</a><a href="#codesign">Co-design</a><a href="#interview">面试自测</a>
 </nav>
 
 2026 年 12 月 1 日，AWS 发布 Trainium3SR，NVIDIA 与 Cerebras 公布联合推理架构。两项公告都把专用计算架构引入推理阶段分工。这不是 P/D 分离的起点，而是既有软件架构与硬件架构开始更紧密结合的一个实例。
@@ -502,6 +502,185 @@ Hardware-aware optimization 的主要方向是：给定硬件能力，寻找更�
 异构计算是计算与存储资源的组织方式，Runtime 是跨层协调的核心，算力效能是评价系统的目标函数。我的长期兴趣并不是将 GPU 替换成某一种固定芯片，而是理解真实推理负载如何映射到计算、存储和互连资源，并以可测量的反馈指导系统优化与未来硬件设计。
 
 从 kernel fusion、通信优化、负载均衡，到异构资源调度与推理经济性，真正贯穿这些工作的，是在保证正确性和服务质量的前提下，提高单位成本的有效计算产出。
+
+<div class="focus-kicker">08 / INTERVIEW & SELF-STUDY</div>
+<h2 id="interview" class="focus-chapter">异构计算与 AI Infra 面试自测</h2>
+<p class="focus-chapter-deck">基于正文与公开工程案例整理的复习题，共 31 道。不是任何公司的官方题库。先尝试用自己的语言回答，再展开参考答案和追问。</p>
+
+<style>
+.hetero-interview-group{display:grid;gap:9px;margin:12px 0 26px}
+.hetero-interview-item{background:var(--paper,#fff);border:1px solid #d8dfe1;border-radius:8px;overflow:hidden}
+.hetero-interview-item>summary{display:flex;align-items:baseline;gap:10px;cursor:pointer;padding:13px 14px;font-weight:650;line-height:1.6;list-style:none}
+.hetero-interview-item>summary::-webkit-details-marker{display:none}
+.hetero-interview-item>summary::after{content:"+";margin-left:auto;color:#197f79;font-size:19px;font-weight:500;flex-shrink:0}
+.hetero-interview-item[open]>summary::after{content:"−"}
+.hetero-interview-item[open]>summary{border-bottom:1px solid #d8dfe1;background:rgba(25,127,121,.045)}
+.hetero-interview-item>summary:focus-visible{outline:2px solid #197f79;outline-offset:-2px}
+.hetero-q-number{font-size:12px;color:#197f79;font-variant-numeric:tabular-nums;font-weight:750;flex-shrink:0}
+.hetero-answer{padding:8px 16px 12px}
+.hetero-answer p{margin:10px 0!important;line-height:1.8;font-size:.96em}
+.hetero-interview-controls{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 18px}
+.hetero-interview-controls button{font:inherit;font-size:13px;color:inherit;background:var(--paper,#fff);padding:7px 12px;border:1px solid #d8dfe1;border-radius:5px;cursor:pointer}
+.hetero-interview-controls button:focus-visible{outline:2px solid #197f79}
+</style>
+
+<div class="hetero-interview-controls" aria-label="面试题展开控制">
+<button type="button" id="hetero-expand">展开全部答案</button>
+<button type="button" id="hetero-collapse">折叠全部答案</button>
+</div>
+<script>
+(function(){var a=document.getElementById("hetero-expand"),b=document.getElementById("hetero-collapse");function setAll(v){document.querySelectorAll(".hetero-interview-item").forEach(function(d){d.open=v;});}if(a)a.addEventListener("click",function(){setAll(true);});if(b)b.addEventListener("click",function(){setAll(false);});})();
+</script>
+
+<h3 id="interview-1">01 / 体系结构与异构计算</h3>
+<div class="hetero-interview-group">
+<details class="hetero-interview-item" id="interview-q1">
+<summary><span class="hetero-q-number">01</span><span>什么是异构计算？与并行计算、分布式计算有什么区别？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>异构计算强调根据任务特征将工作分配给不同架构或执行单元；并行计算强调同时执行，分布式计算强调跨独立节点协作。三者可以重叠。例如 GPU/NPU 集群的 P/D 分离同时具有异构、并行和分布式属性。即使单颗 NPU 内 Cube、Vector 和 MTE 分工，也体现异构执行思想。</p><p><strong>工程切入：</strong>结合 Ascend 算子与 NVIDIA Serving 实践，先从芯片内分工讲到集群分工。</p><p><strong>可能追问：</strong>异构是否一定更快？不一定。只有局部加速或资源复用收益超过迁移、布局转换、同步、排队与维护成本才值得。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q2">
+<summary><span class="hetero-q-number">02</span><span>CPU、GPU、NPU、TPU、ASIC 的区别是什么？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>CPU 侧重低延迟控制与通用指令执行；GPU 以 SIMT 大规模并行和专用矩阵单元提供吞吐；NPU/TPU 面向张量数据流，通常更依赖特定存储层次和编译映射。ASIC 是实现类别，不与 GPU/NPU 等功能分类严格互斥。LPU/WSE 则分别体现低延迟编译规划执行和晶圆级计算组织的设计思路。</p><p><strong>工程切入：</strong>结合正文架构对比图；不要将国产 NPU 简单说成低配 GPU。</p><p><strong>可能追问：</strong>为什么同一个模型在两种硬件上需要不同的 Kernel？执行粒度、片上容量、访存布局、硬件指令与同步机制不同，最优 tile 和流水方式也不同。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q3">
+<summary><span class="hetero-q-number">03</span><span>SIMT 与 SIMD、Systolic Array 有什么区别？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>SIMD 通常是单指令作用于多个数据元素；SIMT 以多个逻辑线程组织并行，在 GPU 上以 Warp 为调度单位，允许线程具有独立状态；分支分歧可能降低有效执行效率。Systolic Array 通过处理单元之间规律传递操作数和局部累加获得数据复用。三者处于不同抽象层级，不是互斥分类。</p><p><strong>工程切入：</strong>CUDA Warp 与 Ascend Cube/Vector 的对比。</p><p><strong>可能追问：</strong>Tensor Core 是否等于整颗 GPU？不是。矩阵单元只执行支持的矩阵操作，还需要访存、控制、非线性与归约等其他单元。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q4">
+<summary><span class="hetero-q-number">04</span><span>GPU Warp 调度与 Ascend AI Core 执行有什么不同？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>NVIDIA GPU 通过多个可驻留 Warp 和硬件调度隐藏延迟；Ascend C 常通过显式 tile、片上 buffer、队列及 MTE 搬运组织 Cube/Vector 与数据流。两者都可以通过流水和复用降低暴露的访存成本，但不能将 Warp 和 AI Core 一一对应。</p><p><strong>工程切入：</strong>Cholesky 双缓冲、CUDA/CANN 后端适配。</p><p><strong>可能追问：</strong>如何选择 tile？同时考虑片上资源、对齐、访存连续性、矩阵硬件形状、并行度和尾块处理，再用实际 Profiling 验证。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q5">
+<summary><span class="hetero-q-number">05</span><span>为什么 Groq、Cerebras 与普通 GPU 都能做推理，却采用不同架构？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>普通 GPU 兼顾多类工作负载与容量，SRAM 中心型设计更强调权重局部性、低延迟数据移动或确定性执行。Groq 的编译规划数据流与 Cerebras 的晶圆级分布式 SRAM 不是同一种微架构。容量、拓扑、模型映射、编译成本及业务负载决定实际适用范围。</p><p><strong>工程切入：</strong>联系 P/D 和 AFD，不必背所有产品规格。</p><p><strong>可能追问：</strong>44 GB SRAM 能否容纳 70B FP8？仅权重约 70 GB，单个 44 GB 片上空间不足，且仍需其他工作状态。</p></div>
+</details>
+</div>
+
+<h3 id="interview-2">02 / 算子、访存与性能工程</h3>
+<div class="hetero-interview-group">
+<details class="hetero-interview-item" id="interview-q6">
+<summary><span class="hetero-q-number">06</span><span>如何利用 Roofline 判断算子是 Compute Bound 还是 Memory Bound？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>比较实际算术强度 I=FLOPs/Bytes 与硬件的临界强度 P_peak/BW。如果 I 较低，理论上受带宽限制；如果较高，可能受计算限制。实际还要观察有效带宽、Tensor Core 利用率、访存模式、occupancy、同步与 launch，不能只看理论 Roofline。</p><p><strong>工程切入：</strong>用 nsys 找热点，再用 ncu 或 msprof 分析具体算子。</p><p><strong>可能追问：</strong>为什么低算术强度算子也可能没跑满带宽？访存不连续、并行度不足、延迟、指令依赖等都可能限制有效带宽。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q7">
+<summary><span class="hetero-q-number">07</span><span>双缓冲为什么能加速？CUDA 上有类似技术吗？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>使用两个或多个 buffer，让第 k 个 tile 计算时预取第 k+1 个 tile。理想稳定流水线周期从搬运加计算降至两者最大值；需要独立资源、正确同步、足够片上空间。CUDA 的异步拷贝、流水线与 warp specialization 也可以实现类似重叠。</p><p><strong>工程切入：</strong>Ascend Cholesky 与 MTE 双缓冲。</p><p><strong>可能追问：</strong>为什么可能负优化？多 buffer 占用更多片上容量，导致 tile 变小、并行度降低、同步变多，或原本就不受搬运限制。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q8">
+<summary><span class="hetero-q-number">08</span><span>算子融合为什么可能提升性能？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>融合减少中间 Tensor 的全局内存写回与重新读取，减少 launch 和同步，并允许生产者与消费者共享寄存器或片上 buffer；但会增加寄存器压力、改变 occupancy 和调度灵活性。</p><p><strong>工程切入：</strong>公开 SGLang #43786 inverse RoPE + FP8 量化；QK-norm + RoPE 可作为另一种融合思路。</p><p><strong>可能追问：</strong>融合如何证明正确？对比基线数值、边界形状、dtype、舍入、scale 格式及图执行路径，最后测试端到端指标。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q9">
+<summary><span class="hetero-q-number">09</span><span>FP8 量化的 scale 是什么？为什么要关注舍入？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>一种常见约定是 scale=amax/qmax，q=cast(x/scale)，反量化为 q×scale；E4M3FN 的最大有限正值为 448。实际实现可能存逆 scale 或受硬件格式、分块粒度限制。融合时必须维持原路径的 cast/rounding 顺序与 scale 布局，否则可能改变数值结果。</p><p><strong>工程切入：</strong>公开 #43786 的 inverse RoPE 和 UE8M0 scale 路径；以 PR 实际实现为准。</p><p><strong>可能追问：</strong>权重 FP8 是否意味着 KV 和 activation 都是 FP8？不是，它们可分别选择精度。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q10">
+<summary><span class="hetero-q-number">10</span><span>如何分析一个端到端性能下降问题？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>先确认模型、精度、配置、镜像、硬件和 workload 一致；检查吞吐、TTFT、TPOT、队列、batch、GPU/通信等指标，定位异常时间窗口；再以 nsys timeline 和 ncu/msprof 缩小到阶段或算子。提出可证伪假设、控制变量做 A/B，最后做正确性与回归测试。</p><p><strong>工程切入：</strong>公开 DP Health 修复 #35721；从调度状态与吞吐关系入手。</p><p><strong>可能追问：</strong>如何区分相关性和因果？隔离单变量、加入反向对照、重复实验，观察机制对应的中间指标。</p></div>
+</details>
+</div>
+
+<h3 id="interview-3">03 / 存储、Attention 与模型结构</h3>
+<div class="hetero-interview-group">
+<details class="hetero-interview-item" id="interview-q11">
+<summary><span class="hetero-q-number">11</span><span>SRAM、HBM、DDR、SSD 的本质区别是什么？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>SRAM 由片上存储单元实现，低延迟但密度低、面积成本较高；HBM 是堆叠 DRAM，强调高带宽和容量；DDR 是通用 DRAM 接口体系；SSD 使用 NAND 等非易失存储，容量大、随机访问延迟远高于片上存储。适合不同访问模式。CXL 是互连协议，不是存储介质。</p><p><strong>工程切入：</strong>联系权重驻留、活跃 KV、冷 Prefix Cache。</p><p><strong>可能追问：</strong>为什么不能用 SSD 直接替代 HBM？活跃 attention 对带宽、访问延迟和访问粒度有更严苛要求，SSD 适合经过调度的冷数据。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q12">
+<summary><span class="hetero-q-number">12</span><span>MHA、GQA、MQA、MLA、Sparse Attention 对算力和显存有什么影响？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>MHA 每个 query head 有对应 KV head；GQA/MQA 减少 KV head 数，主要降低 KV 容量与访问量，不直接减少保持同一 query heads 和访问范围时的 attention score 运算。MLA 通过低维 latent 压缩 KV，实际执行 FLOPs 依赖实现。Sparse/Sliding Window 直接减少参与 attention 的历史位置，可能降低 Attention FLOPs 与访问量。</p><p><strong>工程切入：</strong>长上下文 Serving、DCP、DeepSeek 注意力变体。</p><p><strong>可能追问：</strong>线性注意力呢？通常使用递推或其他线性复杂度机制，可能保存固定大小的 recurrent state；具体模型仍可能混合全注意力层。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q13">
+<summary><span class="hetero-q-number">13</span><span>如何计算 KV Cache 容量？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>标准未压缩 KV：2×层数×序列长度×KV heads×head dim×每元素字节。64 层、8 个 KV heads、128 head dim、BF16、128K Token，约 32 GiB/序列。TP/DCP 影响单设备分片；模型结构、量化与 allocator 碎片影响实际占用。</p><p><strong>工程切入：</strong>先区分权重显存、KV 显存、activation、workspace、CUDA Graph 等常驻或临时空间。</p><p><strong>可能追问：</strong>为什么有空闲显存仍会 OOM？还需考虑 allocator 预算、碎片、瞬时峰值、保留空间和额外 Draft/recurrent state。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q14">
+<summary><span class="hetero-q-number">14</span><span>为什么 Prefix Cache、KV Offload 与异构计算有关？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>它们让 Runtime 在多个存储层级决定状态驻留与迁移，或者选择重算。缓存复用收益应比较 lookup、排队、传输、恢复与重算的代价，还要考虑目标设备容量和 SLO；缓存命中并不一定降低端到端延迟。</p><p><strong>工程切入：</strong>P/D 路由、长上下文 KV residency、Agent 上下文。</p><p><strong>可能追问：</strong>如何设计 eviction？综合复用概率、状态大小、恢复成本、数据热度和当前容量压力，而不是仅用 LRU。</p></div>
+</details>
+</div>
+
+<h3 id="interview-4">04 / 分布式、通信与并行</h3>
+<div class="hetero-interview-group">
+<details class="hetero-interview-item" id="interview-q15">
+<summary><span class="hetero-q-number">15</span><span>TP、DP、PP、EP、DCP 分别解决什么问题？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>TP 切分层内张量计算；DP 使用独立请求或数据分片执行副本；PP 将模型层切成流水阶段；EP 切分专家权重并路由 Token；DCP 按上下文维度分布 Decode Attention 的状态或计算。实现之间可组合，具体通信与分片方式以框架版本为准。</p><p><strong>工程切入：</strong>SGLang 的 TP/DP Attention/EP/DCP、PP Stream 公开工作。</p><p><strong>可能追问：</strong>为什么不能一味增大 TP？通信频率、同步、切分后局部 GEMM 形状和拓扑都影响收益。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q16">
+<summary><span class="hetero-q-number">16</span><span>DP Load Balancing 与 EPLB 有什么区别？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>DPLB 在请求或批次粒度平衡 DP 引擎的计算和内存压力，可能兼顾 Prefix 亲和；EPLB 在逻辑专家和物理专家之间进行布局、复制或副本路由，缓解 per-rank expert load imbalance。二者不同粒度，可能相互影响。</p><p><strong>工程切入：</strong>公开 #35721 与 #48404；参考本站 DeepEP/EPLB 专题。</p><p><strong>可能追问：</strong>为什么 EPLB 更均衡却可能更慢？迁移、路由、通信、padding、GEMM 形状与本地性都会影响实际端到端耗时。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q17">
+<summary><span class="hetero-q-number">17</span><span>NCCL、DeepEP、NIXL、NVLink、RDMA 是同一类东西吗？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>NVLink 是设备互连技术；RDMA 是直接访问远程内存的机制；NCCL 提供集合通信，DeepEP 针对 MoE dispatch/combine，NIXL 抽象推理数据传输。上层库通过底层硬件和协议完成具体传输，不能混为一谈。</p><p><strong>工程切入：</strong>通信拓扑、DCP A2A 与 NVLS。</p><p><strong>可能追问：</strong>NVLS 是否用于任意 All-to-All？不是。NVLS 对支持的 NVLink/NVSwitch 拓扑和集合通信路径提供硬件辅助，实际是否启用及收益依赖操作和版本。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q18">
+<summary><span class="hetero-q-number">18</span><span>MoE All-to-All 为什么可能成为瓶颈？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>Router 产生 Top-K 专家选择，将 token activation dispatch 到目标专家设备，计算后 combine 回来。负载倾斜、跨节点通信、消息碎片、padding、同步与慢 Rank 会延长关键路径。Prefill 更关注吞吐，低 Batch Decode 更关注延迟，但具体通信方案需要测量。</p><p><strong>工程切入：</strong>参考本站 DeepEP/EPLB 博客与公开贡献。</p><p><strong>可能追问：</strong>如何优化？专家布局与副本、消息聚合、拓扑感知路由、通信计算重叠，并比较真实负载下的 SLO goodput。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q19">
+<summary><span class="hetero-q-number">19</span><span>CUDA Stream 异步执行为什么会出现正确性问题？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>不同 Stream 没有自动建立所有执行依赖；Tensor 的 Python/C++ 引用生命周期与 GPU 异步使用时间也不同。需要事件/等待保证执行顺序，并通过正确的 allocator 生命周期机制（例如适当的 record_stream）避免显存过早复用。</p><p><strong>工程切入：</strong>公开 #47614：跨 Stream 接收 Tensor 的生命周期修复。</p><p><strong>可能追问：</strong>record_stream 能否替代 wait_stream？不能。前者涉及 allocator 生命周期，后者建立执行依赖；二者解决不同问题。</p></div>
+</details>
+</div>
+
+<h3 id="interview-5">05 / P/D、AFD 与异构 Runtime</h3>
+<div class="hetero-interview-group">
+<details class="hetero-interview-item" id="interview-q20">
+<summary><span class="hetero-q-number">20</span><span>为什么 Prefill 通常 Compute Bound，Decode 通常 Memory Bound？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>Prefill 的大量 token 行能共享权重读取，通常提升 GEMM 算术强度；低 Batch Decode 每步输出很少 Token，权重与 KV 读取更容易成为瓶颈。但长上下文 Prefill、高 Batch Decode、MoE 等会改变这一判断。</p><p><strong>工程切入：</strong>用 70B FP8、8 TB/s 的权重带宽估算说明约 114 tok/s 的理想上界。</p><p><strong>可能追问：</strong>为什么这不是实际生成速度？还忽略 KV、计算、通信、有效带宽、量化 metadata 与运行时开销。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q21">
+<summary><span class="hetero-q-number">21</span><span>P/D 分离为什么不一定带来性能提升？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>可以隔离阶段干扰，并独立配置并行、资源配比与扩缩容；但要付出 KV/状态传输、格式匹配、路由、排队与资源闲置的成本。短输入、小负载、网络不足或 P/D 配比不合适时，聚合式 Serving 可能更优。</p><p><strong>工程切入：</strong>DistServe 与异构 P/D；参考正文容量配比示例。</p><p><strong>可能追问：</strong>路由应该如何设计？Prefill 兼顾输入长度和缓存亲和；Decode 关注活跃序列、KV 预算、输出长度估计和 SLO。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q22">
+<summary><span class="hetero-q-number">22</span><span>Attention–FFN 分离和 P/D 分离有什么本质区别？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>P/D 按推理阶段切分，跨边界主要传输上下文状态；AFD 按层内模块分工，Attention 侧持有 KV，FFN/MoE 侧持有相应权重，可能每层交换中间 activation。后者对细粒度延迟、带宽和同步更敏感。</p><p><strong>工程切入：</strong>从 GPU HBM + SRAM 专用计算解释硬件匹配；参考正文 64 层通信示例。</p><p><strong>可能追问：</strong>能不能直接把所有 FFN 放到 ASIC？需要考虑模型容量、量化格式、编译支持、专家布局、每层数据传输与负载。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q23">
+<summary><span class="hetero-q-number">23</span><span>设计一个 GPU/NPU/ASIC 异构推理集群，你会怎么做？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>先明确模型、请求分布、TTFT/TPOT SLO 和成本预算，建立各后端 capacity/latency 曲线；优先尝试请求级或阶段级划分，必要时才细化到模块级。设计统一路由、KV 布局兼容、链路拓扑、准入与故障回退；通过同负载 A/B 对比同构基线。</p><p><strong>工程切入：</strong>将问题拆成 Control plane、Data plane、Execution plane；不假设不同厂商的通信后端天然互通。</p><p><strong>可能追问：</strong>如果一侧故障怎么办？健康检查与用户路由隔离，停止准入、回收或重建状态、切换兼容资源，并检查输出正确性。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q24">
+<summary><span class="hetero-q-number">24</span><span>如何设计 Runtime-State-Aware Scheduling？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>定义可低成本采集的状态：队列、输入输出长度、KV residency、expert load、通信压力、硬件利用率等。快路径用于 admission/routing/batching，慢路径用于配比、缓存迁移与专家布局。预测必须考虑误差，使用滞回、冷却、回退避免抖动。目标可设为在容量、正确性与 SLO 约束下最大化 goodput 或降低单位有效 Token 成本。</p><p><strong>工程切入：</strong>这是研究设计，不是已经实现的统一异构 Scheduler。</p><p><strong>可能追问：</strong>怎么证明有效？固定 workload 与硬件，比较静态配置、简单启发式和新策略，报告 P99、SLO goodput、额外开销及消融结果。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q25">
+<summary><span class="hetero-q-number">25</span><span>异构调度与普通 GPU 集群调度有什么差别？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>异构资源的性能不是单一可互换的 GPU 数量；同一任务在不同后端的算力、带宽、容量、精度与执行支持都可能不同。调度需要任务—设备性能模型、拓扑与状态迁移代价。异构集群可按请求池或阶段分配，不一定让不同设备共同执行一次 kernel。</p><p><strong>工程切入：</strong>联系跨平台算子与资源配比。</p><p><strong>可能追问：</strong>如何避免慢设备拖累？优先以独立副本或阶段边界隔离，联合估计服务率、队列和 SLO，再按容量路由。</p></div>
+</details>
+</div>
+
+<h3 id="interview-6">06 / 算力效能、TCO 与研究设计</h3>
+<div class="hetero-interview-group">
+<details class="hetero-interview-item" id="interview-q26">
+<summary><span class="hetero-q-number">26</span><span>GPU 利用率高就意味着算力效能高吗？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>不一定。GPU busy 或 SM activity 反映资源活动，不直接表示有效计算比例。无效 padding、通信等待、重算、失败请求、高尾延迟都可能降低真实产出。应同时观察吞吐、SLO 达成率、队列、有效 token、能耗和成本。</p><p><strong>工程切入：</strong>Grafana/Profiling 与公开 DP Health 排障经历。</p><p><strong>可能追问：</strong>如何定义利用率？区分设备忙碌时间、SM active、算术单元利用率、显存带宽利用率与业务资源占用，明确采样窗口。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q27">
+<summary><span class="hetero-q-number">27</span><span>TTFT、TPOT、ITL、Goodput 分别是什么？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>TTFT 是首 Token 延迟；ITL 是相邻输出 Token 的间隔；TPOT 通常是首 Token 后的平均每 Token 时间，具体 benchmark 口径应说明。Request goodput 指单位时间满足 SLO 的请求数；有效输出吞吐可定义为满足 SLO 请求的输出 Token/s。</p><p><strong>工程切入：</strong>在同负载下同时报告 P50/P99 和 SLO 合格吞吐。</p><p><strong>可能追问：</strong>为何平均 TPOT 不够？短时停顿可能被平均值掩盖，需结合 ITL 分布和尾部延迟。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q28">
+<summary><span class="hetero-q-number">28</span><span>如何计算一百万 Token 的成本？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>在统一计费边界下，单位有效输出成本 = 每小时总成本 × 1,000,000 / (3600 × SLO 合格输出 tok/s)。成本需包含纳入口径的计算、互连、存储、电力和运维；避免云租赁价格与折旧电费重复计算。</p><p><strong>工程切入：</strong>正文 TCO 对照案例为教学假设。</p><p><strong>可能追问：</strong>采购便宜的卡一定更好吗？不一定，还要考虑吞吐、SLO、部署数量、能耗、利用率与维护成本。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q29">
+<summary><span class="hetero-q-number">29</span><span>如何为一个长上下文 MoE 服务做容量规划？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>先按模型权重、KV、activation、workspace、图执行及 Draft 状态分解显存；用真实请求长度分布估计服务时间与活跃并发；扫描 batch、并行与 P/D 配比，构建 SLO 约束下容量曲线。再考虑流量峰值、容灾冗余与扩容触发。</p><p><strong>工程切入：</strong>联系 DCP、KV residency、DSpark 的容量与性能权衡。</p><p><strong>可能追问：</strong>扩容依据是什么？观察持续排队、SLO 违约率、显存压力和 goodput 饱和等联合指标，不依赖单一利用率阈值。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q30">
+<summary><span class="hetero-q-number">30</span><span>Hardware-aware Optimization 与 Hardware–Software Co-design 有什么区别？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>前者是在硬件已给定时优化软件映射；后者联合探索硬件和软件设计参数，用真实 workload 的反馈判断计算单元、缓存容量、带宽、拓扑和执行机制是否需要改变。仅做 CUDA/NPU 适配不能自动宣称完成硬件协同设计。</p><p><strong>工程切入：</strong>长期研究方向可从 Roofline、性能模型与敏感性分析入手。</p><p><strong>可能追问：</strong>怎样指导下一代硬件？通过可校准的模型和受控实验，对 SRAM/HBM 容量、带宽、互连延迟等参数做 what-if 分析，并说明制造和功耗约束。</p></div>
+</details>
+<details class="hetero-interview-item" id="interview-q31">
+<summary><span class="hetero-q-number">31</span><span>如何在面试中介绍自己的异构计算定位？</span></summary>
+<div class="hetero-answer"><p><strong>核心回答：</strong>我关注的是高效 AI 推理系统，过去从 GPU/NPU 算子和推理 Runtime 的实践出发，逐渐认识到瓶颈来自计算、存储和通信的协同。希望进一步研究运行时如何根据 workload 与硬件状态进行资源调度，在保证正确性和 SLO 的前提下提高算力效能，并用真实负载反馈探索未来硬件设计。</p><p><strong>工程切入：</strong>用已公开的贡献说明工程能力；把异构 ASIC 调度和 Co-design 明确为后续研究兴趣。</p><p><strong>可能追问：</strong>如果被问是否做过 SRAM ASIC 或芯片设计，应如实说明目前的实践平台和研究边界，不将行业案例写成个人经历。</p></div>
+</details>
+</div>
+
+<p><strong>复习顺序：</strong>先讲清定义与机制，再能写出一笔容量或性能账，最后用公开项目说明如何定位、验证与权衡。回答没有亲自做过的硬件时，应区分架构理解、公开数据和个人实测。</p>
 
 ## 参考资料
 
