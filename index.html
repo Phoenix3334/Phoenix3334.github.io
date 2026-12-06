@@ -227,6 +227,27 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
 .medical-architecture-extension>p{font-size:12px;line-height:1.75;color:var(--muted);margin:0}
 @media(max-width:850px){.medical-architecture{padding:19px 16px}.medical-architecture-track{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:24px}.medical-architecture-node:nth-child(2)::after{content:'↙';top:auto;bottom:-24px;right:0;transform:none}.medical-architecture-node:nth-child(3)::after{content:'→'}.medical-architecture-extension{grid-template-columns:1fr;gap:11px}.medical-architecture-planned{grid-template-columns:1fr;gap:5px}}
 @media(max-width:520px){.medical-architecture-track{grid-template-columns:1fr;gap:24px}.medical-architecture-node:not(:last-child)::after,.medical-architecture-node:nth-child(2)::after{content:'↓';top:auto;bottom:-23px;left:50%;right:auto;transform:translateX(-50%)}.medical-architecture-node strong{font-size:18px}.medical-architecture>figcaption{font-size:14px}}
+
+/* Research agenda: compact overview, details on demand */
+.research-agenda{grid-column:1/-1;border:1px solid var(--line);background:rgba(255,255,255,.55);border-radius:8px;padding:24px 26px;margin-top:5px;scroll-margin-top:calc(var(--header-height) + 20px)}
+.about-focus .agenda-kicker{font-size:11px;font-weight:700;letter-spacing:.07em;color:var(--teal);margin:0 0 8px}
+.about-focus .agenda-title{font-size:24px;line-height:1.35;max-width:920px}
+.about-focus .research-agenda .about-research-note{padding-top:0;border:0;margin:12px 0 18px;font-size:15px;color:var(--ink);max-width:920px}
+.agenda-flow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);align-items:stretch;gap:11px}
+.agenda-node{border:1px solid var(--line);background:var(--paper);padding:14px;border-radius:6px;min-width:0}
+.agenda-node.agenda-runtime{background:rgba(32,107,107,.06);border-color:rgba(32,107,107,.3)}
+.agenda-node h4,.agenda-phases h4{font-size:14px;font-weight:700;line-height:1.5;margin:0}
+.about-focus .agenda-node p{font-size:13px;line-height:1.6;margin:7px 0 0;color:var(--muted)}
+.agenda-node small{display:block;margin-top:7px;font-size:11px;line-height:1.55;color:var(--muted)}
+.agenda-arrow{align-self:center;color:var(--teal);font-weight:700}
+.about-focus .agenda-objective{font-size:13px;line-height:1.6;color:var(--teal);font-weight:650;margin:14px 0 16px}
+.research-agenda .agenda-disclosure{margin:0 0 14px}
+.agenda-phases{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.agenda-phases article{border-top:2px solid var(--line);padding-top:10px}
+.about-focus .agenda-phases p{font-size:13px;margin:6px 0 0}
+.about-focus .agenda-method{font-size:13px;margin:16px 0 4px;color:var(--muted)}
+.about-focus .agenda-links{font-size:13px;margin:9px 0 0}
+@media(max-width:760px){.research-agenda{padding:18px 16px}.about-focus .agenda-title{font-size:19px}.agenda-flow{grid-template-columns:1fr;gap:7px}.agenda-arrow{justify-self:center;transform:rotate(90deg)}.agenda-phases{grid-template-columns:1fr;gap:14px}}
 </style>
 </head>
 <body>
@@ -260,7 +281,7 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
       <div class="wrap">
         <div class="section-head">
           <div><p class="eyebrow" data-i18n="about-kicker">PROFILE</p><h2 data-i18n="about-title">About me</h2></div>
-          <p data-i18n="about-copy-1">For <a class="inline-link" href="#medical">ThermoPulse</a>, I worked on Qwen3-8B medical adaptation through continued pretraining and supervised fine-tuning, alongside a GRPO reward-design study for structured reports. In inference engineering, I focus on runtime correctness and kernel performance, and use controlled experiments to measure their impact on the end-to-end service.</p>
+          <p data-i18n="about-copy-1">My engineering work spans distributed LLM serving on NVIDIA GPUs and inference execution on Ascend NPUs. I focus on runtime correctness, communication and kernel performance, using controlled experiments to measure their impact on end-to-end service capacity. Earlier, <a class="inline-link" href="#medical">ThermoPulse</a> gave me experience with model adaptation through continued pretraining and SFT, alongside a GRPO reward-design study.</p>
             </div>
         <div class="about-grid">
           <div class="about-copy">
@@ -275,7 +296,32 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
             <article><h3 data-i18n="about-interest-2-title">Kernel &amp; Execution Engineering</h3><p data-i18n="about-interest-2-copy">CUDA, Triton, TileLang and Ascend C; fusion, tiling and compute–memory overlap.</p></article>
             <article><h3 data-i18n="about-interest-3-title">Heterogeneous Computing</h3><p data-i18n="about-interest-3-copy">GPU/NPU execution, hardware-aware task placement, memory and interconnect; hardware–software co-design as a research interest.</p></article>
             <article><h3 data-i18n="about-interest-4-title">Computing Efficiency</h3><p data-i18n="about-interest-4-copy">Controlled profiling, SLO-qualified goodput, capacity, energy efficiency and TCO.</p></article>
-            <p class="about-research-note" data-i18n="about-research-note"><strong>Current research interest:</strong> runtime-state-aware scheduling for predictable long-context MoE serving. I am interested in how workload characterization can inform heterogeneous resource scheduling and, in the longer term, hardware–software co-design. <a class="inline-link" href="/blog/2026/12/06/heterogeneous-inference-efficiency/">Technical overview ↗</a></p>
+            <div class="research-agenda" id="research-agenda">
+              <p class="agenda-kicker" data-i18n="agenda-kicker">RESEARCH AGENDA · PROPOSED DIRECTION</p>
+              <h3 class="agenda-title" data-i18n="agenda-title">Runtime-State-Aware Scheduling for Predictable Long-Context MoE LLM Serving</h3>
+              <p class="about-research-note" data-i18n="about-research-note"><strong>Research question:</strong> How can a serving runtime adapt to changing memory residency, expert demand and communication pressure, while preserving correctness and predictable latency? I view heterogeneous computing as the design space, runtime scheduling as the method, and computing efficiency as the objective.</p>
+              <div class="agenda-flow" aria-label="Research framework">
+                <div class="agenda-node agenda-input"><h4 data-i18n="agenda-workload-title">Workload &amp; state</h4><p data-i18n="agenda-workload-copy">Long context · MoE routing · SLO</p><small data-i18n="agenda-state">KV / recurrent state · expert load · speculation · communication · hardware utilization</small></div>
+                <span class="agenda-arrow" aria-hidden="true">→</span>
+                <div class="agenda-node agenda-runtime"><h4 data-i18n="agenda-scheduler-title">Runtime decisions</h4><p data-i18n="agenda-scheduler-copy">Admission · routing · batching · placement</p></div>
+                <span class="agenda-arrow" aria-hidden="true">→</span>
+                <div class="agenda-node"><h4 data-i18n="agenda-resource-title">Heterogeneous resources</h4><p data-i18n="agenda-resource-copy">GPU / NPU · memory hierarchy · interconnect</p></div>
+              </div>
+              <p class="agenda-objective" data-i18n="agenda-objective">Evaluation: correctness · TTFT / TPOT P99 · SLO goodput · energy · cost</p>
+              <details class="section-detail agenda-disclosure">
+                <summary data-i18n="agenda-details">Research questions, methods &amp; longer-term vision</summary>
+                <div class="disclosure-content">
+                  <div class="agenda-phases">
+                    <article><h4 data-i18n="agenda-step1-title">01 / Predictable execution</h4><p data-i18n="agenda-step1-copy">Characterize long-context MoE serving across KV pressure, expert imbalance and communication. Compare static policies and state-aware scheduling on reproducible workloads.</p></article>
+                    <article><h4 data-i18n="agenda-step2-title">02 / Heterogeneous resource mapping</h4><p data-i18n="agenda-step2-copy">Explore hardware-aware task and state placement across available accelerators, P/D or module-level separation, and memory tiers. Account for transfer and layout-conversion overheads.</p></article>
+                    <article><h4 data-i18n="agenda-step3-title">03 / Hardware–software co-design</h4><p data-i18n="agenda-step3-copy">Use profiling and calibrated performance models to study sensitivity to memory capacity, bandwidth and interconnect latency. Use real workloads to motivate hardware design questions rather than claim new chip-design results.</p></article>
+                  </div>
+                  <p class="agenda-method" data-i18n="agenda-method"><strong>Validation plan:</strong> trace replay, controlled A/B, ablation and calibrated what-if simulation. Start with accessible GPU/NPU platforms; specialist ASICs and new memory systems are future research directions.</p>
+                </div>
+              </details>
+              <p class="agenda-links" data-i18n="agenda-evidence"><strong>Engineering foundation:</strong> <a class="inline-link" href="#opensource">SGLang upstream contributions</a> · <a class="inline-link" href="#huawei">Ascend execution and kernels</a> · <a class="inline-link" href="#economics">capacity and TCO</a></p>
+              <p class="agenda-links" data-i18n="agenda-reading"><strong>Related engineering notes:</strong> <a class="inline-link" href="/blog/2026/12/06/heterogeneous-inference-efficiency/">Heterogeneous computing overview ↗</a> · <a class="inline-link" href="/blog/2026/12/03/deepep-eplb-moe-serving/">DeepEP / EPLB ↗</a></p>
+            </div>
           </div>
         </div>
       </div>
@@ -1088,7 +1134,7 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
   "[data-i18n=\"about-kicker\"]": "个人简介",
   "[data-i18n=\"about-title\"]": "关于我",
   "[data-i18n=\"about-intro\"]": "就读于郑州大学物联网工程专业，工程实践涵盖百度智能云与华为昇腾。",
-  "[data-i18n=\"about-copy-1\"]": "在 <a class=\"inline-link\" href=\"#medical\">ThermoPulse</a> 中，我围绕 Qwen3-8B 开展医疗领域持续预训练与监督微调，并研究结构化医疗报告的 GRPO 奖励设计。在推理工程中，我关注运行时正确性与算子性能，通过受控实验验证对端到端服务的影响。",
+  "[data-i18n=\"about-copy-1\"]": "我的工程实践涵盖 NVIDIA GPU 上的分布式大模型推理与昇腾 NPU 上的执行优化，重点关注运行时正确性、通信和算子性能，通过受控实验评估端到端服务容量。此前的 <a class=\"inline-link\" href=\"#medical\">ThermoPulse</a> 项目让我积累了持续预训练、SFT 与 GRPO 奖励设计方面的经验。",
   "[data-i18n=\"about-education-label\"]": "教育背景",
   "[data-i18n=\"about-education-value\"]": "郑州大学 · 物联网工程",
   "[data-i18n=\"about-current-label\"]": "工程实践",
@@ -1102,7 +1148,27 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
   "[data-i18n=\"about-interest-3-copy\"]": "GPU / NPU 执行、硬件感知任务放置、存储与互连；探索软硬件协同设计。",
   "[data-i18n=\"about-interest-4-title\"]": "算力效能",
   "[data-i18n=\"about-interest-4-copy\"]": "受控性能分析、SLO 约束下的有效吞吐、容量、能效与 TCO。",
-  "[data-i18n=\"about-research-note\"]": "<strong>当前研究兴趣：</strong>面向可预测长上下文 MoE 推理的运行时状态感知调度，关注如何通过真实负载刻画指导异构资源调度，并进一步探索软硬件协同设计。 <a class=\"inline-link\" href=\"/blog/2026/12/06/heterogeneous-inference-efficiency/\">异构计算技术综述 ↗</a>",
+  "[data-i18n=\"about-research-note\"]": "<strong>核心问题：</strong>如何让推理 Runtime 根据动态变化的缓存驻留、专家负载与通信压力进行调度，同时保证正确性和可预测延迟？以异构计算为设计空间，以运行时调度为研究方法，以算力效能为优化目标。",
+  "[data-i18n=\"agenda-kicker\"]": "研究方向 · 拟开展研究",
+  "[data-i18n=\"agenda-title\"]": "面向可预测长上下文 MoE 推理的运行时状态感知调度",
+  "[data-i18n=\"agenda-workload-title\"]": "负载与运行时状态",
+  "[data-i18n=\"agenda-workload-copy\"]": "长上下文 · MoE 路由 · SLO",
+  "[data-i18n=\"agenda-state\"]": "KV / 循环状态 · 专家负载 · 推测解码 · 通信 · 硬件利用率",
+  "[data-i18n=\"agenda-scheduler-title\"]": "运行时决策",
+  "[data-i18n=\"agenda-scheduler-copy\"]": "准入 · 路由 · 批处理 · 数据与任务放置",
+  "[data-i18n=\"agenda-resource-title\"]": "异构资源",
+  "[data-i18n=\"agenda-resource-copy\"]": "GPU / NPU · 多级存储 · 高速互连",
+  "[data-i18n=\"agenda-objective\"]": "评价指标：正确性 · TTFT / TPOT P99 · SLO Goodput · 能效 · 成本",
+  "[data-i18n=\"agenda-details\"]": "展开研究问题、验证方法与长期方向",
+  "[data-i18n=\"agenda-step1-title\"]": "01 / 可预测推理",
+  "[data-i18n=\"agenda-step1-copy\"]": "刻画长上下文 MoE 推理中的 KV 压力、专家负载不均及通信开销，在可复现负载上比较静态策略与状态感知调度。",
+  "[data-i18n=\"agenda-step2-title\"]": "02 / 异构资源映射",
+  "[data-i18n=\"agenda-step2-copy\"]": "探索异构加速器之间的任务与状态放置、P/D 或模块级分工和多级存储，计入传输与布局转换开销。",
+  "[data-i18n=\"agenda-step3-title\"]": "03 / 软硬件协同设计",
+  "[data-i18n=\"agenda-step3-copy\"]": "借助 Profiling 与校准性能模型，研究存储容量、带宽和互连延迟的敏感性，以真实负载提出硬件设计问题，而非宣称已完成芯片设计。",
+  "[data-i18n=\"agenda-method\"]": "<strong>验证方法：</strong>负载回放、受控 A/B、消融实验与校准后的 what-if 仿真。近期以可访问的 GPU/NPU 为实验平台，专用 ASIC 与新型存储系统作为后续探索。",
+  "[data-i18n=\"agenda-evidence\"]": "<strong>工程基础：</strong><a class=\"inline-link\" href=\"#opensource\">SGLang 上游贡献</a> · <a class=\"inline-link\" href=\"#huawei\">昇腾执行与算子</a> · <a class=\"inline-link\" href=\"#economics\">容量与 TCO</a>",
+  "[data-i18n=\"agenda-reading\"]": "<strong>相关技术笔记：</strong><a class=\"inline-link\" href=\"/blog/2026/12/06/heterogeneous-inference-efficiency/\">异构计算全景 ↗</a> · <a class=\"inline-link\" href=\"/blog/2026/12/03/deepep-eplb-moe-serving/\">DeepEP / EPLB ↗</a>",
   "[data-i18n=\"learning-desc-0-4\"]": "结合可运行 Notebook 手写 Transformer、MoE、MLA 等核心机制。",
   "[data-i18n=\"medical-kicker\"]": "应用 AI 项目 · THERMOPULSE",
   "[data-i18n=\"medical-title\"]": "ThermoPulse · 医疗 AI 原型",
