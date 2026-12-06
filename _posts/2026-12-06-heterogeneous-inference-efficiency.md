@@ -2,10 +2,10 @@
 layout: post
 longform: true
 editorial_focus: true
-title: "从 P/D 分离到异构推理：以 Runtime 为核心的算力效能优化"
+title: "AI 异构计算全景：从 GPU、NPU 到 SRAM ASIC 的推理架构与算力效能"
 date: 2026-12-06 21:30:00 +0800
 lang: zh-CN
-summary: "从 Trainium3SR、NVIDIA × Cerebras 与 Groq LPX 出发，理解 P/D、Attention–FFN 分离、KV Cache 分层、硬件感知调度及推理 TCO，并讨论真实负载如何反向指导硬件设计。"
+summary: "从 GPU SIMT、NPU 张量数据流到 SRAM 中心型 ASIC，系统理解异构计算、P/D 与 Attention–FFN 分离、存储分层、异构互连、任务映射、Runtime 调度及软硬件协同设计。"
 tags: [AI-Infra, Heterogeneous-Computing, LLM-Inference, Runtime, TCO]
 permalink: /blog/2026/12/06/heterogeneous-inference-efficiency/
 ---
@@ -15,17 +15,93 @@ permalink: /blog/2026/12/06/heterogeneous-inference-efficiency/
 </div>
 
 <nav class="focus-jumps" aria-label="快速跳转">
-  <a href="#architecture">架构演进</a><a href="#roofline">存储墙</a><a href="#afd">Attention–FFN</a><a href="#memory">存储分层</a><a href="#runtime">Runtime</a><a href="#efficiency">算力效能</a><a href="#codesign">Co-design</a>
+  <a href="#heterogeneous">异构计算基础</a><a href="#architecture">架构演进</a><a href="#roofline">存储墙</a><a href="#afd">Attention–FFN</a><a href="#interconnect">异构互连</a><a href="#memory">存储分层</a><a href="#runtime">Runtime</a><a href="#efficiency">算力效能</a><a href="#codesign">Co-design</a>
 </nav>
 
 2026 年 12 月 1 日，AWS 发布 Trainium3SR，NVIDIA 与 Cerebras 公布联合推理架构。两项公告都把专用计算架构引入推理阶段分工。这不是 P/D 分离的起点，而是既有软件架构与硬件架构开始更紧密结合的一个实例。
 
-本文从系统工程出发，不讨论半导体股票或预测芯片销量。公开产品信息截至 2026 年 12 月 6 日；厂商性能数字均为其披露的特定结果，不是本文的独立实测。
+本文以异构计算为主线：先理解硬件架构和数据流，再分析模型任务如何映射到不同设备，最后讨论存储、互连、Runtime 与算力效能。不讨论半导体股票或预测芯片销量。公开产品信息截至 2026 年 12 月 6 日；厂商性能数字均为其披露的特定结果，不是本文的独立实测。
 
 <figure class="technical-figure overview-figure">
   <a class="figure-image" href="/assets/posts/heterogeneous-inference-efficiency-overview.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/heterogeneous-inference-efficiency-overview.svg" alt="聚合推理、异构 P/D、Attention FFN 分离及 Runtime 对计算、存储、互连资源的协调" decoding="async"></a>
   <figcaption><span class="figure-number">架构总览</span><span>从任务分离走向资源协同：分离不是目的，满足 SLO 的有效产出才是目标。</span><a class="figure-expand" href="/assets/posts/heterogeneous-inference-efficiency-overview.svg" target="_blank" rel="noopener noreferrer">查看高清图 ↗</a></figcaption>
 </figure>
+
+<div class="focus-kicker">00 / HETEROGENEOUS COMPUTING FOUNDATIONS</div>
+<h2 id="heterogeneous" class="focus-chapter">异构计算的全貌：不同架构为什么能够协同</h2>
+<p class="focus-chapter-deck">异构计算不是简单地把 GPU、NPU 和 ASIC 放在一个机房，而是根据任务特征选择不同的计算单元、数据布局与执行方式。</p>
+
+### A. 从 CPU + GPU 到 AI 专用架构
+
+CPU 擅长复杂控制流、操作系统与低延迟通用任务；GPU 通过大规模并行线程与专用矩阵单元提高吞吐；NPU、TPU、Trainium 等针对张量运算设计数据流和存储层级；LPU、WSE 等进一步探索低延迟执行或大规模片上数据驻留。它们的差别不仅在算力，也在控制方式、并行粒度、存储组织、可编程性和互连。
+
+| 架构类别 | 典型执行特征 | 存储与数据移动 | 适合的任务特征 |
+| --- | --- | --- | --- |
+| CPU | 多核、乱序、分支预测、SIMD | 多级 cache、主机 DRAM | 控制、调度、Tokenizer、I/O |
+| GPU | SIMT、Warp、矩阵加速单元 | Register、Shared Memory、L2、HBM/GDDR | 大规模并行、动态形状、通用张量计算 |
+| Ascend NPU | Cube、Vector、Scalar、MTE | 软件显式管理片上 Buffer 与搬运 | 矩阵/向量混合执行、流水化计算 |
+| TPU | MXU 脉动阵列、Vector/Scalar | 片上 Buffer、HBM、芯片间互连 | 高复用张量计算与集群训练/推理 |
+| AWS Trainium | Tensor、Vector、Scalar、GPSIMD | SBUF、HBM、NeuronLink | 编译映射的张量工作负载 |
+| Groq LPU | 编译器规划的低延迟数据流 | 大量片上 SRAM、专用互连 | 权重驻留、低延迟 FFN/Decode |
+| Cerebras WSE | 晶圆级分布式计算核与片上网络 | 大规模分布式 SRAM | 高局部性、可映射的流水计算 |
+
+这些名称不构成互斥的分类：ASIC 是芯片实现类别，NPU/TPU/LPU 是功能或架构定位，WSE 描述晶圆级集成尺度；GPU 本身也有大量专用硬件。各代产品差异较大，表格只概括公开的典型设计。
+
+<figure class="technical-figure overview-figure">
+  <a class="figure-image" href="/assets/posts/heterogeneous-computing-architecture-map.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/heterogeneous-computing-architecture-map.svg" alt="GPU SIMT、NPU 张量数据流和 SRAM 中心计算架构比较，从算子到集群的异构任务映射" decoding="async"></a>
+  <figcaption><span class="figure-number">异构计算基础</span><span>从核内执行单元，到不同设备之间的任务分工，再到集群级资源池化。</span><a class="figure-expand" href="/assets/posts/heterogeneous-computing-architecture-map.svg" target="_blank" rel="noopener noreferrer">查看高清图 ↗</a></figcaption>
+</figure>
+
+### B. 三种执行思想：SIMT、Systolic Array 与编译器规划数据流
+
+**GPU SIMT**：线程以 Warp 为单位组织执行；硬件调度多个可运行 Warp，用并行性隐藏访存延迟。Tensor Core 加速矩阵运算，其他指令处理地址计算、归约、非线性等。CUDA kernel 可以通过 tiling、shared memory、异步搬运和 warp specialization 改善数据复用及计算/搬运重叠。它的灵活性适用于变化较大的 Serving workload，但动态控制、访存和同步也可能带来开销。
+
+**张量数据流 / Systolic Array**：以 TPU MXU 为例，操作数在处理单元阵列中流动，乘加结果按预定数据流累积，降低重复访存。Ascend 的 Cube/Vector/Scalar/MTE 和 Trainium 的 Tensor/Vector/Scalar/GPSIMD 则体现矩阵、向量、控制和数据搬运的专门分工；不能把所有 NPU 都简单等同于同一种 systolic array。
+
+**SRAM 中心型与编译器规划**：Groq LPX 将计算和数据传输进行更确定性的编译规划，尽量降低运行时资源仲裁带来的延迟波动。Cerebras 则以晶圆级计算核、分布式 SRAM 和片上 fabric 扩大数据局部性。两者都重视数据移动，但组织方式与执行模型并不相同。
+
+以 Ascend 算子为例，可以用双缓冲将数据搬运与计算交错执行：
+
+~~~text
+time  ─────────────────────────────────────────────>
+
+MTE copy-in     tile0    tile1    tile2    tile3
+Cube / Vector            tile0    tile1    tile2    tile3
+MTE copy-out                      tile0    tile1    tile2    tile3
+~~~
+
+在理想稳定流水线中，单 tile 的周期接近 max(T_in, T_compute, T_out)，而不是三者之和；真实结果仍受共享资源竞争、同步和启动/排空开销限制。GPU 上的异步 copy、warp specialization 也遵循类似思想，但硬件接口与同步机制不同。由此可以看到：异构思想在芯片内部就已经存在，不需要等待 GPU 与 ASIC 跨节点组合才出现。
+
+架构资料：[CUDA SIMT](https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/writing-cuda-kernels.html)、[Google TPU architecture](https://docs.cloud.google.com/tpu/docs/system-architecture-tpu-vm)、[Ascend C 基础架构](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/83RC1/opdevg/Ascendcopdevg/atlas_ascendc_10_00031.html)、[AWS NeuronCore-v4](https://awsdocs-neuron.readthedocs-hosted.com/en/latest/about-neuron/arch/neuron-hardware/neuron-core-v4.html)。
+
+### C. 异构性的四个尺度
+
+| 尺度 | 分工方式 | 优化方法 |
+| --- | --- | --- |
+| 核内 | 矩阵、向量、标量、搬运引擎 | Tiling、融合、流水线 |
+| 设备间 | CPU + GPU/NPU、GPU + DPU | Offload、异步执行 |
+| 模型执行 | Encoder/Prefill/Decode、Attention/FFN、Draft/Target | Stage mapping、并行、状态交接 |
+| 集群级 | GPU/NPU/ASIC、存储池、网络资源池 | Placement、Routing、资源配比 |
+
+GPU/NPU 在同一个集群中不一定需要共同运行同一个请求；异构调度也可以把不同模型、不同 SLA 和不同业务分别放到适合的资源池。跨硬件协作有三种常见粒度：请求级选择、模型阶段级切分、模型算子/模块级切分。粒度越细，潜在局部效率收益越高，但通信和调度成本通常越难控制。
+
+### D. 软件栈如何把同一个模型映射到不同硬件？
+
+~~~text
+PyTorch / model graph
+        ↓
+Serving engine / distributed runtime (SGLang, vLLM...)
+        ↓
+Backend dispatch / graph compiler / kernel libraries
+        ↓
+CUDA / CANN / Neuron / XLA / dedicated compiler
+        ↓
+GPU SM / NPU AI Core / TPU MXU / dedicated accelerators
+~~~
+
+上层模型语义可以保持一致，但后端的 tensor layout、量化格式、kernel、通信实现和同步机制未必兼容。跨平台移植通常不是把 CUDA kernel 原样搬到 NPU，而是重新选择数据布局、tile 尺寸、计算/搬运分工和对应的集合通信后端。例如，CUDA 的 NCCL 与昇腾 HCCL 是不同的软件栈；跨厂商 P/D 还需要兼容 KV 的布局、dtype、位置编码、模型版本和传输协议。
+
+统一 IR、编译器和框架可以降低移植成本，却无法抹平物理硬件差异。因此可移植性与硬件特化需要共同设计。
 
 <div class="focus-kicker">01 / ARCHITECTURE</div>
 <h2 id="architecture" class="focus-chapter">从同构 P/D 到异构 P/D</h2>
@@ -107,6 +183,21 @@ R_weight_bound ≈ 1 / 0.00875 = 114.3 tok/s
 
 SRAM 计算架构的优势在于高带宽和低访问延迟，以及通过数据驻留减少外部访问。但 SRAM 密度和面积成本制约其容量。若权重不能驻留，需要进一步切分、调度或跨芯片通信。片上 SRAM 聚合带宽与单 GPU HBM 带宽并不是同口径指标，不能直接按带宽倍率推导性能。
 
+### E. 不同架构究竟在优化哪一段数据移动？
+
+Cerebras WSE-3 的公开规格包括 90 万计算核、44 GB 片上 SRAM 和约 21 PB/s 的片上聚合带宽。晶圆级集成把大量分布式计算与存储放在一片硅上，但 44 GB 仍不是无限容量：例如前述 70B FP8 权重约 70 GB，单个 WSE 的片上 SRAM 无法容纳全部权重及工作状态。实际部署需要结合权重精度、模型切分、跨系统映射与其他资源设计。
+
+来源：[Cerebras WSE-3 规格](https://www.cerebras.ai/press-release/cerebras-announces-third-generation-wafer-scale-engine)、[Cerebras SEC S-1/A](https://www.sec.gov/Archives/edgar/data/2021728/000162828026029503/cerebras-sx1amay2026.htm)。
+
+| 方案 | 主要优化对象 | 不能忽略的代价 |
+| --- | --- | --- |
+| GPU/HBM | 大容量权重、KV、通用执行 | HBM 访问、动态调度和并行通信 |
+| Groq LPX | 固定 FFN 权重、低延迟数据流 | SRAM 容量、编译约束、与 GPU 的交换 |
+| Cerebras WSE | 片上数据局部性、晶圆级通信 | 跨晶圆/系统部署、模型容量与映射 |
+| Trainium3SR | 与 Trainium3 组合的高速生成 | 专用芯片参数与成本仍未完全公开 |
+
+厂商指标的分母必须一致：单晶圆内部所有 SRAM 端口的聚合带宽，不等于单 GPU 对 HBM 的接口带宽，更不等于一个模型可持续获得的有效带宽。要比较系统，应该统一模型精度、服务负载、SLO、设备数量、功耗与成本。
+
 <div class="focus-kicker">03 / FINER-GRAINED DISAGGREGATION</div>
 <h2 id="afd" class="focus-chapter">Attention–FFN 分离：让权重与状态驻留在不同位置</h2>
 
@@ -157,6 +248,75 @@ AFD 将 Attention 与 FFN 的执行资源解耦；EP 将专家权重分布到不
 - AFD：决定 Attention 与 FFN 是否在不同计算资源上执行。
 
 本博客的 [DeepEP、EPLB 与大规模专家并行](/blog/2026/12/03/deepep-eplb-moe-serving/) 已讨论专家负载均衡、通信和计算效率之间的关系。不能只根据专家负载方差推导端到端收益；同样，也不能只依据专用硬件峰值带宽判断异构拆分的价值。
+
+<div class="focus-kicker">03B / INTERCONNECT & TASK MAPPING</div>
+<h2 id="interconnect" class="focus-chapter">异构互连与任务映射：拆分之后如何真正跑起来</h2>
+
+### F. Scale-up 与 Scale-out 是不同层次的互连问题
+
+| 层次 | 典型技术 | 在推理系统中的任务 |
+| --- | --- | --- |
+| 芯片内部 | NoC、Mesh、专用数据通路 | 计算核间传输、片上 SRAM 访问 |
+| Scale-up | NVLink/NVSwitch、NeuronLink、其他专用 fabric | TP、EP、设备级协同 |
+| Scale-out | InfiniBand、Ethernet/RoCE、RDMA | 跨机 P/D、EP、上下文传输 |
+| 主机/内存 | PCIe、CXL | Host offload、设备接入、内存扩展 |
+
+物理互连、通信协议与软件库不是同一个概念。例如 RDMA 是远程直接内存访问机制，RoCE 是在以太网上实现 RDMA 的技术，NCCL/DeepEP 是上层通信软件；NIXL 提供面向推理数据传输的抽象。NVLink Fusion 则是面向自定义计算芯片集成的架构方案，不代表任意 GPU/NPU/ASIC 天然能够互通。
+
+### G. 任务分离的代价模型
+
+把模型图表示为 DAG：节点是算子或阶段，边是中间数据依赖。异构映射为每个节点选择设备，并确定 tensor layout、并行方式与数据传输。
+
+~~~text
+T_node(i, device) ≈ max(FLOPs_i / P_effective,
+                         Bytes_i / BW_effective)
+                   + T_launch + T_sync
+
+T_edge(i, j) ≈ T_queue + T_setup + Bytes_ij / BW_link
+               + T_layout_convert
+~~~
+
+对于一次请求，端到端延迟由依赖图关键路径决定，而不是简单将所有设备的执行时间相加；对于流水线稳态吞吐，则需要关注各阶段的容量与最慢阶段。通信计算 overlap 只有在资源和依赖允许时才成立，不能把所有通信时间默认隐藏掉。
+
+一个任务迁移到专用设备，需要满足近似条件：
+
+~~~text
+T_local - T_remote_compute > T_transfer + T_convert + T_sync
+~~~
+
+若存在设备排队、容量压力或成本差异，应扩展成多目标调度问题。高吞吐、低延迟和低成本不必然拥有同一个最优设备分配。
+
+### H. 异构并行与配比：不是 GPU 越多越好
+
+设平均输入长度为 2000 token，平均输出长度为 500 token，某 Prefill worker 处理能力为 40,000 input tok/s，某 Decode worker 为 5,000 output tok/s（教学假设），则两侧单 worker 的近似请求容量分别为 20 req/s 和 10 req/s。
+
+~~~text
+Prefill capacity ≈ n_P × 40000 / 2000 = 20 n_P req/s
+Decode  capacity ≈ n_D × 5000 / 500   = 10 n_D req/s
+
+Pipeline request capacity <= min(20 n_P, 10 n_D)
+~~~
+
+理论稳态配比为 n_P:n_D = 1:2，而非 1:1。若用户输出变长或上下文显著增长，比例还会改变。真实容量需用 batching 曲线、TTFT/TPOT SLO、流量突发与缓存命中率重新估计。
+
+TP/PP/EP/DP 可以与异构分工组合，但其适配约束不同：
+
+| 并行方式 | 异构场景中的重点 |
+| --- | --- |
+| TP | 频繁集合通信与同一层内同步；避免慢设备拖累整个 TP group |
+| PP | 阶段延迟、流水线气泡、跨设备 activation |
+| DP | 独立引擎可配置不同硬件，进行容量感知路由 |
+| EP | 专家容量、物理布局、异构 dispatch/combine |
+| DCP | 长上下文状态分片、Attention 通信及布局转换 |
+| P/D、AFD | 阶段或模块资源匹配、跨边界状态传输 |
+
+因此同构通信组内部通常优先追求性能可预测性，而异构资源可以首先通过 DP、阶段级或模块级边界组合。细粒度混合设备并行并非不可行，但要有通信、同步和编译器支持。
+
+### I. 多模态、推测解码与 Agent：异构计算不止 P/D
+
+多模态系统中的 Encoder、LLM、音频生成模块可能有不同执行特征，形成 E/P/D 或独立媒体处理池。Speculative Decoding 可以由小模型 Draft 与大模型 Target 组成不同资源配置，但必须考虑接受率、额外状态和跨设备验证开销。Agent 的多次模型调用、工具执行与长上下文复用，也可以让 CPU、加速器和存储系统形成更复杂的执行图。
+
+这里的统一原则是：根据任务的计算强度、状态大小、数据依赖、延迟预算、硬件可用性和切换成本选择适合的执行位置，而非机械地把每个模块迁移到不同设备。
 
 <div class="focus-kicker">04 / MEMORY HIERARCHY</div>
 <h2 id="memory" class="focus-chapter">从显存管理到分层上下文管理</h2>
