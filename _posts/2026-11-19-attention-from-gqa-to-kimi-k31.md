@@ -587,6 +587,10 @@ K3.1 Prefill → Decode：
 
 [SGLang Kimi K3 Cookbook](https://github.com/sgl-project/sglang/blob/main/docs/cookbook/autoregressive/Moonshotai/Kimi-K3.mdx)说明 P/D 状态传输覆盖 Paged MLA KV 与 KDA Recurrent State；K3.1 还需要保持 DSA Index Key 的一致性。到这里，模型架构与 Runtime 的关系就比较清楚了：**算子决定怎么计算，Attention/Context/Expert 并行决定工作分给谁，KV 与 Recurrent State 管理决定请求能否正确地继续执行。**
 
+
+
+**延伸阅读：**[从 KV Cache 到 Hybrid Runtime State：混合 Attention 的 P/D 分离、状态迁移与一致性](/blog/2026/12/07/hybrid-runtime-state-transfer/)。结合 Kimi K3/K3.1 与 vLLM Ascend Mooncake 公开案例，讨论非对称并行下的组件寻址、所有权映射、Chunked Prefill 快照、迁移协议与面试系统设计题。
+
 ## 8. 回到推理工程，看到模型配置应该先问什么？
 
 如果现在再打开 SGLang 的模型配置与 Runtime，我会按照下面的顺序排查，而不是只看用了哪个 Attention 名字：
