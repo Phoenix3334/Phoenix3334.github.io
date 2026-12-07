@@ -360,6 +360,10 @@ Reuse if T_fetch < T_recompute
 
 真实决策还应考虑缓存占用对其他请求的机会成本、预测误差、数据格式转换及隐私隔离。状态卸载并不必然降低延迟；它可能以增加单次访问成本换取总体容量与命中率。
 
+
+
+**延伸阅读：**[从 KV Cache 到 Hybrid Runtime State：混合 Attention 的 P/D 分离、状态迁移与一致性](/blog/2026/12/07/hybrid-runtime-state-transfer/)。结合 Kimi K3/K3.1 与 vLLM Ascend Mooncake 公开案例，讨论非对称并行下的组件寻址、所有权映射、Chunked Prefill 快照、迁移协议与面试系统设计题。
+
 <div class="focus-kicker">05 / RUNTIME & SCHEDULING</div>
 <h2 id="runtime" class="focus-chapter">Runtime：如何把异构资源组织成一个系统</h2>
 
