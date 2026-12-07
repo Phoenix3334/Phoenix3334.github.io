@@ -5,14 +5,14 @@ editorial_focus: true
 title: "从 KV Cache 到 Hybrid Runtime State：混合 Attention 的 P/D 分离、状态迁移与一致性"
 date: 2026-12-07 12:00:00 +0800
 lang: zh-CN
-summary: "以 Kimi K3/K3.1 和 vLLM Ascend Mooncake 为背景，从分页 KV、滑窗、压缩 MLA 与 KDA/Mamba 递推状态出发，设计支持非对称并行的组件级状态迁移协议，并附 AI Infra 面试自测。"
-tags: [Attention, Kimi-K3, KDA, MLA, PD-Disaggregation, vLLM-Ascend, Runtime, Distributed-Systems]
+summary: "以 Kimi K3/K3.1、SGLang 与 vLLM Ascend Mooncake 为背景，从分页 KV、滑窗、压缩 MLA 与 KDA/Mamba 递推状态出发，设计支持非对称并行的组件级状态迁移协议，并附 AI Infra 面试自测。"
+tags: [Attention, Kimi-K3, KDA, MLA, PD-Disaggregation, SGLang, vLLM-Ascend, Runtime, Distributed-Systems]
 permalink: /blog/2026/12/07/hybrid-runtime-state-transfer/
 ---
 
 <div class="focus-lead"><p>当一个模型同时包含 Full Attention、Sliding Window 与 Linear Attention，P/D 分离就不再是简单的 KV block copy。<strong>传输必须保持模型状态的逻辑语义、分片所有权、生命周期和提交边界。</strong> 网络返回成功并不等于 Decode 已经获得合法状态。</p></div>
 
-<nav class="focus-jumps" aria-label="快速跳转"><a href="#model">K3 与混合状态</a><a href="#coordinates">四类寻址</a><a href="#ownership">非对称并行</a><a href="#protocol">迁移协议</a><a href="#chunk">快照一致性</a><a href="#performance">性能与容量</a><a href="#verification">验证</a><a href="#interview">面试自测</a></nav>
+<nav class="focus-jumps" aria-label="快速跳转"><a href="#model">K3 与混合状态</a><a href="#coordinates">四类寻址</a><a href="#ownership">非对称并行</a><a href="#protocol">迁移协议</a><a href="#chunk">快照一致性</a><a href="#performance">性能与容量</a><a href="#verification">验证</a><a href="#sglang">SGLang 上游</a><a href="#interview">面试自测</a></nav>
 
 上一篇 [Attention 机制综述](/blog/2026/11/19/attention-from-gqa-to-kimi-k31/) 讨论了 MHA、GQA、MLA、DSA 和 KDA 如何改变历史的存储、读取和更新方式；[异构计算综述](/blog/2026/12/06/heterogeneous-inference-efficiency/) 讨论了计算任务如何映射到不同资源。本篇连接两者：任务迁移以后，**怎样把模型的状态交给新的执行者**？
 
@@ -272,6 +272,150 @@ pressure = { queue, link occupancy, expert load, hardware state }
 
 验收指标包括组件正确性、失败率、传输字节、pack/unpack 时间、接收等待、TTFT/TPOT P99、SLO goodput。公开 PR #20152 明确其 component CP 实现限制为 PP=1、Prefill DCP 关闭或等于 PCP、Mamba TP 与 PCP 不能同时大于 1。具体版本需阅读相应部署指南；这些限制不是所有模型、连接器或未来实现的普遍规律。
 
+<div class="focus-kicker">07B / SGLANG UPSTREAM</div>
+<h2 id="sglang" class="focus-chapter">SGLang 的实际演进：从 Kimi Linear DCP 到统一 P/D 协议</h2>
+<p class="focus-chapter-deck">截至 2026-12-07，根据公开 PR、RFC 与 Roadmap 核对。已合入功能、开放 PR、路线图目标分开标记；下列性能数据为上游作者报告，并非本文独立实测。</p>
+
+### 16. Kimi Linear / K3：逐步打通混合状态与非对称并行
+
+| 上游工作 | 核心内容 | 核对状态 |
+| --- | --- | --- |
+| [#32612](https://github.com/sgl-project/sglang/pull/32612) | Kimi Linear DCP 支持，涉及 PD/DSpark/HiCache 兼容性 | 2026-07-29 merged |
+| [#32837](https://github.com/sgl-project/sglang/pull/32837) | P/D dense MLA rows → Decode DCP token relayout，支持 Mooncake/NIXL | 2026-07-31 merged |
+| [#37709](https://github.com/sgl-project/sglang/pull/37709) | DSpark DCP1→DCP-N，区分 target 与 replicated draft KV | 2026-09-12 merged |
+| [#40045](https://github.com/sgl-project/sglang/pull/40045) | Kimi K3 PP Prefill + DCP Decode + DSpark | 2026-09-20 merged |
+| [#40909](https://github.com/sgl-project/sglang/pull/40909) | Hybrid SWA 异构 attention TP，按 token 与 KV head slice | 2026-10-13 merged |
+| [#41992](https://github.com/sgl-project/sglang/pull/41992) | 非 DCP 路径 hybrid MLA + appended MHA draft KV 的异构 TP 切片 | Open，尚未合入 |
+
+这些 PR 是不同能力的增量，不能将其合并理解为任意拓扑已经全部支持。例如 #32837 明确支持 P-D attention TP 不等、DCP1→DCP-N，以及相同 DCP 布局之间的传输；不支持 DCP-N→DCP1 或不同 DCP size 的任意重分布。PP 支持 P-PP=N→D-PP=N 与 P-PP=N→D-PP1，而非任意 PP 组合。该 PR 还要求相同 page size 和 KV dtype、attention CP=1，并限制 DCP Decode 的缓存与 backend 选择。后续版本可能扩展这些条件，部署前应检查目标 revision。
+
+#40045 的 PR 说明报告 K3 在 8K 输入、C16 时 TP8 PP1 的 Prefill 9,667 input tok/s 对比 TP4 PP2 的 11,654 input tok/s（+20.6%）；C64 报告 +19.6%。这说明 **P/D 两阶段独立选择并行形态具有实际工程价值**，但结果不是 P/D 总体 goodput 或迁移带宽的直接提升倍数。
+
+### 17. DCP token relayout：同一个 virtual page，两种物理布局
+
+#37709 给出了很好的例子：target MLA KV 按 DCP rank 分片，而 DSpark draft KV 在 DCP 维度复制。假设 physical page size P=4、Decode DCP size N=2，一个 virtual page 对应 P×N=8 个逻辑 token。
+
+~~~text
+logical positions    0 1 2 3 4 5 6 7
+target rank 0        0   2   4   6
+target rank 1          1   3   5   7
+draft rank 0         0 1 2 3 4 5 6 7
+draft rank 1         0 1 2 3 4 5 6 7
+~~~
+
+对位置 pos，令 virtual page 编号为 v，页内偏移 off：
+
+~~~text
+v        = pos // (P*N)
+off      = pos %  (P*N)
+page     = dst_pages[v]
+owner    = off % N
+target   = page * P + off // N
+draft    = page * (P*N) + off
+~~~
+
+这是 #37709 所描述的布局关系，示例取连续的 0-based 序列。Target 需要按 stride 选择与 pack；draft 在该 DCP 布局中保存完整 virtual page。不能把 target 的 token-sharding 直接应用给 draft。这里的 DCP 复制也不等于 TP 复制：#41992 针对非 DCP 的另一条路径，指出附加的 MHA draft K/V 在 attention TP 维度可能是 head-sharded，而 target hybrid MLA 条目可能是 replicated。若仍按统一的完整页发送，就可能写越目标注册范围。
+
+因此，**layout 属于组件，而不属于整条请求的单一全局标签**。Transfer Planner 需要按 component × parallel dimension 分别决定 replicated、sharded 或 repacked。
+
+#37709 的公开测试使用 Kimi-Linear-48B-A3B-Instruct、dummy DSpark 与模拟接受长度 4；不能把其测试条件直接当成真实 Kimi K3 的端到端性能。
+
+### 18. 为什么 Shared Protocol 和 TransferPlan 要分离？
+
+SGLang [RFC #33861](https://github.com/sgl-project/sglang/issues/33861) 与 [Tracker #34510](https://github.com/sgl-project/sglang/issues/34510) 指出 Mooncake、NIXL、Mori 曾分别维护 bootstrap、room lifecycle、chunk orchestration、timeout、heartbeat、abort 等相似逻辑，造成语义漂移与重复维护。
+
+~~~text
+PD Scheduler / queues
+        |
+Shared protocol
+  request role / room / chunk / timeout / abort / completion
+        |
+Component-aware TransferPlan
+  logical range / layout / ownership / index mapping
+        |
+Transport
+  Mooncake | NIXL | Mori
+  memory registration / peer / submit / progress
+~~~
+
+图为目标职责划分，不是当前 main 中已经完全统一的调用链。Tracker #34510 显示各后端 Transport 抽取、CommonKVSender/Receiver 及多个完成/失败处理步骤已推进，但完整 Common KVManager、公共 peer 注册、wire version 兼容与 Fake→NullTransport 等仍有未完成项。[Q4 Roadmap #43699](https://github.com/sgl-project/sglang/issues/43699) 将显式 request role 与 canonical per-component TransferPlan 标为完成项，仍不等于所有状态类型、后端和并行组合都已统一覆盖。
+
+[Issue #37765](https://github.com/sgl-project/sglang/issues/37765)（已关闭）进一步解释了为什么协议不能从 payload 猜测语义：
+
+- 空 KV payload 既可能是 Full Prefix Cache Hit，也可能是 CP dummy rank，不能仅用字节数判断请求角色。
+- Chunked Prefill 的 materialized range 不一定等于完整请求 logical range。
+- HiSparse host page、device KV page 与 allocator page 属于不同的物理域。
+
+取 Issue 中的例子：logical input length=49164，Prefill extend end=49152，page size=64。前者需 769 页、后者需 768 页。两侧的本地推导都可能合理，却不能同时充当同一个传输契约。对于 request-scoped 状态，应显式约定其完整逻辑范围；不同 page size 则需要明确的映射或 repack，而非简单截断不等长的索引列表。
+
+### 19. 状态生命周期：ABORT_ACK 必须意味着远程写入已排空
+
+这与前文提出的快照提交、epoch 和 stale write 问题直接对应。[Q4 Roadmap #43699](https://github.com/sgl-project/sglang/issues/43699) 与 [ADR #44186](https://github.com/sgl-project/sglang/issues/44186) 记录了 Decode KV slot 提前释放可能造成的跨请求静默污染。
+
+~~~text
+Request A transfer in flight
+        |
+A aborts -> allocator releases destination slot too early
+        |
+Request B reuses the slot
+        |
+Late remote write from A corrupts B
+~~~
+
+SGLang 的相关工作包括：
+
+- [#35049](https://github.com/sgl-project/sglang/pull/35049)、[#41023](https://github.com/sgl-project/sglang/pull/41023)：延迟释放 Decode KV。
+- [#40645](https://github.com/sgl-project/sglang/pull/40645)：ABORT_ACK 需等待 in-flight transfer drain。
+- [#37077](https://github.com/sgl-project/sglang/pull/37077)：带 room generation 的 abort/ack。
+- [#39500](https://github.com/sgl-project/sglang/pull/39500)、[#41128](https://github.com/sgl-project/sglang/pull/41128)：传输校验和与延迟释放观测。
+
+具体异常、超时及未完成 ADR 项以对应版本为准。**逻辑层取消请求不代表数据面已经停止写入。** 安全释放必须建立在真实传输完成、排空或经过验证的隔离/失效机制之上。不能用简单 timeout 证明远程写入已经停止。
+
+这与 [SGLang #47614](https://github.com/sgl-project/sglang/pull/47614) 的 PP Stream Tensor 生命周期有共同的系统原则：allocator 的复用时机必须受异步消费者或写入者的实际生命周期约束。但一个属于 CUDA stream 上的本地 tensor 生命周期，另一个属于跨机器 transport 的远程写入生命周期，具体机制不能混用。
+
+### 20. 从 HBM 预留到 Host Receive：状态迁移也影响算力效能
+
+P/D bootstrap 若过早占用目标 Decode 的 HBM，长 Prefill 可能长时间占住尚不能消费的 KV slots。[Q4 Roadmap](https://github.com/sgl-project/sglang/issues/43699) 记录了 [#40238](https://github.com/sgl-project/sglang/pull/40238) 的 host receive（在设备使用阈值下先接收到 pinned host pool，再在 admission 时恢复）及 [#40703](https://github.com/sgl-project/sglang/pull/40703) 的 prefill_complete allocation policy。
+
+这不是免费扩容：需要测量 host 内存占用、恢复带宽、排队、TTFT 和 device reservation 时机。但它展示了异构计算中的一个实际优化方向：**任务的计算设备与等待期间的状态存储位置不必相同。**
+
+### 21. FlashStates：从跨阶段迁移扩展到跨轮次状态复用
+
+[Roadmap #50700](https://github.com/sgl-project/sglang/issues/50700) 关注 Agentic Workloads 下的混合 KV/Recurrent State 缓存管理，参考 [FlashStates](https://github.com/FutureMLS-Lab/FlashStates)。
+
+Agent 会持续追加、分叉或压缩上下文；缓存策略需要区分 KV 页与 recurrent checkpoint 的依赖关系，以及恢复、重算、容量和复用概率。Roadmap 记录以下已进入 main 的工作：
+
+| 已有能力 | 含义 |
+| --- | --- |
+| [#50122](https://github.com/sgl-project/sglang/pull/50122) | opt-in state_cost：递推 checkpoint 的成本感知驱逐；Full KV 仍按 recency |
+| [#49886](https://github.com/sgl-project/sglang/pull/49886) | hybrid-cache-checkpoints-level，减少不必要 checkpoint |
+| [#50018](https://github.com/sgl-project/sglang/pull/50018) | GLM-5.3-Flash 的状态池比例及 lazy buffer 默认设置 |
+
+Unit-level eviction、unit-level GDS、会话级策略、cache-miss attribution，以及与部分 P/D、speculative decoding 路径的验证仍属于路线图中的进一步工作。不要将 state-only cost eviction 与完整 KV/state 联合驱逐混同。
+
+可以将两条技术路线放到一个 Runtime 中：
+
+~~~text
+TransferPlan  : where and how to move state
+FlashStates   : what to retain, checkpoint or evict
+Scheduler     : which requests and resources to admit / select
+~~~
+
+对于长上下文 MoE 调度，三者相互影响：缓存驻留决定可迁移字节和恢复成本；迁移与恢复决定目标设备的就绪时间；调度决策又改变 cache pressure 和未来复用机会。研究问题是如何在正确性硬约束下优化 SLO goodput，而不只是分别优化某个局部模块。
+
+### 22. 横向比较：vLLM Ascend 与 SGLang
+
+| 维度 | vLLM Ascend Mooncake #20152 | SGLang 上游路线 |
+| --- | --- | --- |
+| 直接动机 | GLM-5.3-Flash 组件级 layerwise transfer | Kimi Linear/K3、SWA、draft 等多种布局与协议维护 |
+| Layout | compress_ratio、ring/tail state、stride/offset | DCP virtual/physical page、KV head slice、draft/target 区分 |
+| Ownership | DCP/MLA replica、Mamba/KDA head ownership | 按具体 PR 支持的 TP/DCP/PP 与组件范围映射 |
+| 生命周期 | final Prefill chunk 发布完整组件快照 | room generation、abort/drain、延迟释放及 shared protocol |
+| Backend | Ascend Mooncake 路径 | Mooncake / NIXL / Mori 的协议统一规划 |
+| 进一步问题 | 其他模型和布局支持范围 | Host receive、Unified Memory、FlashStates |
+
+二者处理同类系统难题，但不是同一个实现，也不能假定支持矩阵相同。#20152 描述的 Ascend component CP 限制不能套到 SGLang K3；SGLang Shared Protocol RFC 的主要范围也不包含其独立 Ascend backend。本文前面提出的通用 manifest/commit 设计是跨实现的概念模型，不声称 SGLang 已完全按该状态机实现。
+
 <div class="focus-kicker">08 / INTERVIEW</div>
 <h2 id="interview" class="focus-chapter">AI Infra 面试自测：K3 与混合状态迁移</h2>
 <p class="focus-chapter-deck">先自己回答，再展开核对。题库针对混合 Attention、分布式 Runtime 与异构调度，非任何公司官方题库。</p>
@@ -310,6 +454,13 @@ pressure = { queue, link occupancy, expert load, hardware state }
 <details class="hybrid-question"><summary>11 · 如何把这道题联系自己的 K3 工程经历？</summary><div><p><strong>参考回答：</strong>先讲模型结构与 KV/SSM 两类资源，再用自己真正做过的容量分析、并行通信或 PP 异步生命周期问题解释为什么正确性和资源感知重要。将 Ascend Mooncake 作为公开参考，把本文通用协议描述成设计方案，不宣称本人实现过该 PR。</p><p><strong>继续追问：</strong>如果问到具体 K3 配置，使用简历与公开可核对证据中的版本、硬件、指标，不将 GLM 的实现限制套到 K3。</p></div></details>
 <details class="hybrid-question"><summary>12 · 如何将 Hybrid State 加入 Runtime-State-Aware Scheduler？</summary><div><p><strong>参考回答：</strong>将状态容量、所有权、驻留、准备状态和预计迁移成本纳入 admission/routing/placement。先过滤不兼容或状态未就绪的目标，再比较延迟、资源压力与成本。正确性为硬约束，优化 SLO goodput 或单位有效 Token 成本。</p><p><strong>继续追问：</strong>如何验证新策略？固定模型与 workload，对照静态、简单启发式及新策略，报告尾延迟、有效吞吐、额外开销、失败率和消融。</p></div></details>
 
+<details class="hybrid-question"><summary>13 · SGLang #32837 的非对称 DCP 到底支持哪些组合？</summary><div><p><strong>参考回答：</strong>该 PR 支持 DCP1→DCP-N 的 MLA token relayout，以及匹配的 DCP-N→DCP-N；不支持 DCP-N→DCP1 或任意 N→M。P/D attention TP 可以不同，但还受 PP、CP、缓存配置、backend、page size 与 dtype 约束。</p><p><strong>继续追问：</strong>为什么不能简单改变 TP/DCP 参数？因为物理页、token ownership、目标 buffer 和协议需要支持对应转换。</p></div></details>
+<details class="hybrid-question"><summary>14 · K3 + DSpark 为什么不能把 target 和 draft KV 当成同一个布局？</summary><div><p><strong>参考回答：</strong>#37709 的 target MLA KV 在 DCP 维度分片，draft 在该维度复制；#41992 又指出某些附加 MHA draft 在 TP 维度按 head 切分。必须针对 component 和并行维度建立 layout，而非把整个请求都视为 replicated MLA。</p><p><strong>继续追问：</strong>virtual page size=P×N 时，target row 与 draft row 怎么计算？参考正文公式。</p></div></details>
+<details class="hybrid-question"><summary>15 · Shared Protocol、TransferPlan 与 Transport 有何区别？</summary><div><p><strong>参考回答：</strong>Protocol 管理请求角色、room、chunk、完成、取消与错误；TransferPlan 定义组件逻辑范围、布局与源目标映射；Transport 完成注册、peer、提交与数据移动。共同协议应避免每个 backend 重复推导模型语义。</p><p><strong>继续追问：</strong>路线图中有哪些已完成？Transport 抽取及多个生命周期步骤已推进，完整 common manager 与 wire 迁移仍有未完成工作。</p></div></details>
+<details class="hybrid-question"><summary>16 · 为什么 ABORT_ACK 不能只表示收到取消消息？</summary><div><p><strong>参考回答：</strong>因为远程写可能仍在飞行，目标 KV slot 若提前复用，会污染其他请求。ACK 应与实际排空语义关联，并结合 room generation、延迟释放、内存注册与故障恢复。</p><p><strong>继续追问：</strong>这和 record_stream 有什么共同点？都需要保护异步数据使用期间的内存生命周期；但本地 CUDA stream 与远程 RDMA 的机制不同。</p></div></details>
+<details class="hybrid-question"><summary>17 · FlashStates 与 PD TransferPlan 是什么关系？</summary><div><p><strong>参考回答：</strong>前者主要处理混合状态缓存的保留、checkpoint、驱逐与复用；后者处理跨阶段状态传输的契约和映射。两者通过 KV residency、恢复代价与 readiness 影响 Scheduler 的决策。</p><p><strong>继续追问：</strong>state_cost 已等同完整 KV/state 联合驱逐了吗？没有，#50122 是 state-only 的 opt-in 策略，unit-level 政策仍在路线图。</p></div></details>
+<details class="hybrid-question"><summary>18 · 如何将 host receive 与异构资源调度结合？</summary><div><p><strong>参考回答：</strong>把等待中的状态先落在 host pool，避免过早锁定稀缺 HBM；在满足恢复带宽、admission 与 SLO 约束后迁入设备。应比较接收等待、恢复时间、HBM 占用、失败率与 goodput，不能只看容量增加。</p><p><strong>继续追问：</strong>长 Prefill 与慢网络怎样影响目标容量？目标 slot 的预留时间可能拉长，形成尚未可消费但占用设备内存的请求。</p></div></details>
+
 ## 结语
 
 从 Attention 机制、Kernel 执行到 P/D 分离，模型状态贯穿整个 Serving Runtime。混合架构要求系统同时理解逻辑寻址、物理布局、数据所有权与有效快照。异构计算不是把数据搬过去就结束，而是保证新的执行者能够正确地继续计算，并将传输与调度代价纳入端到端效能评价。
@@ -319,6 +470,11 @@ pressure = { queue, link occupancy, expert load, hardware state }
 - [vLLM Ascend #20152 — Component-aware Mooncake layerwise cache transfer](https://github.com/vllm-project/vllm-ascend/pull/20152)
 - [vLLM Ascend #20625 — v0.32 RC backport](https://github.com/vllm-project/vllm-ascend/pull/20625)
 - [vLLM Ascend — Qwen3.8-Flash-Next 部署指南](https://docs.vllm.ai/projects/ascend/en/main/tutorials/models/Qwen3.8-Flash-Next.html)
+- [SGLang Q4 PD Roadmap #43699](https://github.com/sgl-project/sglang/issues/43699)
+- [SGLang Shared Protocol Tracker #34510](https://github.com/sgl-project/sglang/issues/34510)
+- [SGLang RFC #33861](https://github.com/sgl-project/sglang/issues/33861)
+- [SGLang explicit request role and transfer shape #37765](https://github.com/sgl-project/sglang/issues/37765)
+- [SGLang Hybrid State Cache Management #50700](https://github.com/sgl-project/sglang/issues/50700)
 - [SGLang Kimi K3 Cookbook](https://github.com/sgl-project/sglang/blob/main/docs/cookbook/autoregressive/Moonshotai/Kimi-K3.mdx)
 - [Kimi Linear / KDA](https://arxiv.org/abs/2510.26692)
 - [vLLM · K3.1 Pro Day-0](https://vllm.ai/blog/2026-11-04-kimi-k31-pro)
