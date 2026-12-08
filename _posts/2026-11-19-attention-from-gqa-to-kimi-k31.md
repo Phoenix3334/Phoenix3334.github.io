@@ -21,6 +21,14 @@ tags: [Attention, FlashAttention, FlashMLA, FlashKDA, GQA, MLA, DSA, KDA, Kimi-K
 
 *速览图 · 注意力机制三条轴：存储、读取和更新不是同一个维度。*
 
+<p align="center">
+  <a href="/assets/posts/transformer-attention-variants.svg" target="_blank" rel="noopener noreferrer" title="打开 Transformer Attention 变体总览">
+    <img src="/assets/posts/transformer-attention-variants.svg" width="100%" alt="MHA、MQA、GQA、MLA、Sliding Window、Sparse 与 Linear Attention 七种机制的结构对比">
+  </a>
+</p>
+
+*结构对比 · 七种常见 Attention 机制，按 KV 表示、历史访问范围和递推状态三条轴理解；这些机制可以组合，并非互斥的演进路线。*
+
 这篇文章想沿着一个 Decode 请求往下看：历史信息怎么存、怎么读，最后又如何被 SGLang 一类推理引擎调度和分配显存。我们之前讨论过的 KV Cache、TP/DCP、Prefix Cache、Speculative Decode 和 Kimi K3/K3.1，也能放回同一张图里。
 
 ## 1. 从一次 Decode 开始：为什么会有 KV Cache？
