@@ -2,10 +2,10 @@
 layout: post
 title: "AI Infra 的 CI/CD：从 Issue、PR 到 Agent 质量门禁"
 date: 2026-11-20 09:00:00 +0800
-last_modified_at: 2026-12-09 10:40:00 +0800
+last_modified_at: 2026-12-09 13:45:00 +0800
 lang: zh-CN
-summary: "从 SGLang 开源协作与 GPU 回归出发，理解 CI/CD、风险驱动测试和 Agent 质量门禁；进一步参考 vLLM、KernelAgent 等公开实践，拆解 GPU Runner、性能门禁与 Evaluation Infrastructure 的搭建。"
-tags: [AI-Infra, CI-CD, SGLang, Testing, Code-Review, Agent, GPU]
+summary: "从 SGLang 开源协作、GPU CI 与 Agent 门禁，到 DVC、Argo、Kubeflow、MLflow、KServe 的模型生命周期；讨论三类流水线如何共享 GPU 调度、独立评测、版本和交付基础设施。"
+tags: [AI-Infra, CI-CD, SGLang, Testing, Agent, GPU, MLOps]
 ---
 
 AI Coding 让代码生成越来越快，但在训练与推理系统中，一段代码能够编译、通过单测，并不意味着它在真实 GPU 上正确，更不意味着它能提高端到端吞吐。
@@ -352,6 +352,211 @@ Worker Agent 可以探索 Tile、Warp、Fusion 和通信策略，但不能修改
 最终优化的不是 CI Job 数量，而是单位 GPU 成本下可靠交付的优化数量。这个系统本身也可以用排队时间、Runner 利用率、有效回归发现率、Flaky Test 率和单位候选评测成本来衡量。
 
 
+
+## 12 · Model CI/CD：从数据到训练、评测和部署
+
+此前主要讨论 Runtime、Kernel 与通信库的 CI。模型生产流水线则以权重为产物：数据变化，即使代码不变，也可能需要重新训练。这里借鉴《AI Infra 学习记录 Day35：CI/CD for ML》提供的 Llama-3-8B 客服 SFT 场景，以下为重新整理的工程设计，非实测或内部系统。
+
+<figure class="technical-figure">
+  <a href="/assets/posts/cicd-model-system-agent-pipelines.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/cicd-model-system-agent-pipelines.svg" width="100%" alt="Model CI/CD、System CI/CD、Agent Harness 三类流水线及共享基础设施" loading="lazy" decoding="async"></a>
+  <figcaption>图 6 · 三条流水线验证不同产物，但共享版本、算力、存储、评测和可观测性基础设施。<a href="/assets/posts/cicd-model-system-agent-pipelines.svg" target="_blank" rel="noopener noreferrer">查看高清图 ↗</a></figcaption>
+</figure>
+
+| 类型 | 触发输入 | 产物 | 验收重点 |
+| --- | --- | --- | --- |
+| Model CI/CD / CT | 数据版本、训练源码、配置、基础权重 | Checkpoint、可部署权重 | 质量、回归、服务兼容性 |
+| System CI/CD | Runtime、Kernel、通信库、依赖 Diff | Patch、二进制、镜像 | 数值与分布式正确性、性能、稳定性 |
+| Agent Harness | 优化目标、硬件状态、历史实验 | 候选 Patch、配置或执行策略 | 正确性、收益、搜索预算、覆盖范围 |
+
+CT（Continuous Training）是模型生命周期中的持续训练机制，并非每次代码提交都必须重训。应按变更语义判断是否重新训练、重新评测或仅重新部署。
+
+### 12.1 · 技术栈的职责边界
+
+| 组件 | 职责 | 不负责什么 |
+| --- | --- | --- |
+| GitHub Actions / iPipe | 事件触发、轻量校验、提交工作流 | 不直接决定 GPU Pod 的实际放置 |
+| Argo Workflows | DAG、任务依赖、条件执行、重试、状态 | 不实现模型训练算法 |
+| DVC / Object Storage | 数据版本指针、缓存、数据本体 | 不负责模型质量评测 |
+| Kubernetes / Slurm | 节点与设备资源调度 | 不负责 ZeRO 或梯度计算 |
+| Kubeflow Trainer | 分布式训练作业生命周期 | 不代替 PyTorch/DeepSpeed 执行 |
+| PyTorch / DeepSpeed | Forward、Backward、Optimizer、并行训练 | 不负责模型发布审批 |
+| MLflow | Run、指标、Artifact、Model Registry | Alias 本身不会自动修改线上服务 |
+| KServe | InferenceService、模型加载及服务部署 | 不负责判断训练质量 |
+
+Kubeflow 传统 Training Operator V1 使用 PyTorchJob 等 CRD；Trainer V2 使用 TrainJob 及 TrainingRuntime 等资源。应按实际安装的控制器版本选择 API，不应混用示例。KServe 也需根据模型、Runtime 与部署模式确定是否支持所选存储 URI、GPU 和灰度机制。
+
+官方入口：[Argo Workflows](https://argo-workflows.readthedocs.io/en/latest/) · [Kubeflow Trainer](https://github.com/kubeflow/trainer) · [DVC](https://doc.dvc.org/) · [MLflow](https://mlflow.org/docs/latest/) · [KServe](https://kserve.github.io/website/)。
+
+### 12.2 · 什么变化应该触发重训？
+
+例如 Llama-3-8B SFT 的训练代码不变，但标注数据从 v2.1 更新到 v3.0，或学习率变化。模型最终权重不仅依赖源码，也依赖基础权重、数据、Tokenizer、训练超参、随机种子与环境。随机种子不能保证所有 GPU 算子或分布式操作完全确定性，因此还需记录环境与确定性设置。
+
+~~~yaml
+# 触发条件示例，不是完整的训练部署 Workflow
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'train/**'
+      - 'configs/**'
+      - 'data/**'
+      - 'dvc.yaml'
+      - 'dvc.lock'
+      - '**/*.dvc'
+      - 'Dockerfile'
+      - 'requirements*.txt'
+      - '.github/workflows/model-train.yml'
+  workflow_dispatch:
+~~~
+
+训练配置及数据指针应映射到不可变内容版本或 Hash，而不只是人为命名的 v3.0 字符串。DVC 的 dvc pull 从远程取得所需缓存并恢复工作区；dvc checkout 主要利用本地缓存恢复文件。具体参考 [DVC pull](https://doc.dvc.org/command-reference/pull) 与 [DVC checkout](https://doc.dvc.org/command-reference/checkout)。
+
+GitHub Actions 做配置 schema、数据版本存在性、模型兼容性与资源预算检查，然后提交 Argo Workflow。GPU 训练应由下游作业控制器执行，而不是让 CI Runner 长期直接占用训练卡。
+
+### 12.3 · Argo DAG 编排的是引用与状态，而不是大对象
+
+~~~text
+validate config
+    ├─ prepare dataset ─────┐
+    └─ resolve environment ─┤
+                            ▼
+                    distributed training
+                            ▼
+                     independent evaluation
+                       ┌────┴────┐
+                     PASS       REJECT / INCONCLUSIVE
+                       ▼              ▼
+                  register candidate  retain run and artifacts
+                       ▼
+                 stage / smoke / canary
+                       ▼
+                   promote or rollback
+~~~
+
+每一步交换 dataset_uri、checkpoint_uri、run_id、gate_verdict、model_version 等元数据；数据本体位于共享存储或对象存储，不应塞进 DAG 参数。
+
+| 阶段 | 输入 | 输出 |
+| --- | --- | --- |
+| Prepare | Dataset revision、处理配置 | 不可变 dataset URI / manifest |
+| Train | Dataset URI、base model revision、config | Checkpoint URI、training run ID |
+| Evaluate | Checkpoint URI、独立评测集与协议版本 | 指标、PASS / REJECT / INCONCLUSIVE |
+| Register | 已验收候选、完整 provenance | Model version |
+| Deploy / Promote | 确切版本及部署配置 | Deployment revision、健康状态、流量状态 |
+
+Argo 的 DAG 示例（仅展示编排契约，省略 templates、RBAC、镜像和实际训练实现）：
+
+~~~yaml
+dag:
+  tasks:
+    - name: train
+      template: train-job
+    - name: evaluate
+      dependencies: [train]
+      template: evaluate-model
+      arguments:
+        parameters:
+          - name: checkpoint-uri
+            value: "{{tasks.train.outputs.parameters.checkpoint-uri}}"
+    - name: register
+      dependencies: [evaluate]
+      when: "{{tasks.evaluate.outputs.parameters.passed}} == true"
+      template: register-model
+      arguments:
+        parameters:
+          - name: checkpoint-uri
+            value: "{{tasks.train.outputs.parameters.checkpoint-uri}}"
+    - name: stage
+      dependencies: [register]
+      when: "{{tasks.evaluate.outputs.parameters.passed}} == true"
+      template: deploy-candidate
+      arguments:
+        parameters:
+          - name: model-version
+            value: "{{tasks.register.outputs.parameters.model-version}}"
+~~~
+
+真实 Workflow 需要定义上述输入输出；部署任务还应在 register 成功且输出有效时运行。生产场景宜使用明确的增强 depends 条件（例如 register.Succeeded）和失败处理，避免跳过任务后引用不存在的输出。评测脚本必须写出有效 verdict，缺失输出属于未验收或工作流错误，不应视作通过。
+
+Argo dependencies 是执行依赖，不等于 DVC 的依赖缓存。若想复用备数产物或已有实验，需要显式缓存键、有效期和不可变产物；参考 [Argo DAG](https://argo-workflows.readthedocs.io/en/latest/walk-through/dag/)、[Memoization](https://argo-workflows.readthedocs.io/en/latest/memoization/)。
+
+**Control Plane 与 Data Plane 的分离并不意味着零数据搬运。** 控制面只传 URI，但训练仍需要读取数据并保存 Checkpoint，评测和部署仍需读取模型；跨节点训练还产生真实通信流量。对象存储、缓存、文件系统、带宽及加载延迟依然属于 TCO 和性能分析的一部分。
+
+### 12.4 · Checkpoint、权重与 Registry
+
+8B 参数的 BF16 权重理论体积约 16 GB（十进制，不含额外元数据）。全参数训练的完整 Checkpoint 还可能包含 FP32 master weights、Adam 一阶二阶矩、随机状态及其他信息。例如 BF16 权重 16 GB，加 FP32 master weights 32 GB 和两个 FP32 动量状态 64 GB，合计约 112 GB；这只是特定存储布局估算，并非所有训练框架的实际 checkpoint 大小。LoRA、ZeRO 分片、优化器类型及是否保存 master weights 都会改变体积。
+
+MLflow Tracking 记录 Run、指标和 Artifact；Model Registry 维护已注册模型版本及别名。若评测失败时直接跳过注册，则仍可保存 Run 和 Artifact，但不存在此次 Model Registry 新版本。若希望 Registry 保存所有候选，则先注册并标记 Pending / Rejected，再单独控制 Promotion。
+
+MLflow 2.9 起弃用传统模型 stage 接口，建议采用 aliases 与 tags。Champion 是可变指针，不是发布事务，也不会自动修改 KServe InferenceService。
+
+一个稳妥的发布流程是先部署不可变候选版本，执行加载、健康检查和真实请求验证，再按审批逐步切换流量，最后协调更新 Champion 与部署记录。若失败，保留旧版本并回滚流量；使用版本锁或条件更新防止并发训练任务覆盖更新的线上版本。参考 [MLflow Registry](https://mlflow.org/docs/latest/ml/model-registry/)。
+
+### 12.5 · 评测门禁：质量、稳定性、服务性能
+
+客服模型应以独立且版本化的领域评测集为主；MMLU、MT-Bench 等通用 benchmark 可作为补充，不是所有模型都适用同一阈值。还应覆盖安全、事实性、业务任务成功率及线上推理的延迟、显存和兼容性。
+
+示例规则：分数中位数达到阈值，且重复评测的离散程度不超过预设上限，才允许进入发布环节。若离散度过大，可标记 INCONCLUSIVE，按预先制定的复测策略处理。极差受样本数和离群值影响，正式统计判定宜考虑配对比较、置信区间、评测样本量及 LLM judge 偏差。
+
+例如五次分数为 0.712、0.694、0.703、0.688、0.701，中位数 0.701，极差 0.024。若示例阈值为 0.70、极差上限为 0.02，则虽然中位数过线，测量稳定性门禁仍不通过。这不是证明模型质量低于阈值，而是当前证据不足以发布。
+
+| 状态 | 语义 |
+| --- | --- |
+| Workflow Succeeded | 工作流按约定执行完成，可能包含条件跳过 |
+| Evaluation PASS | 满足质量及证据完整性门禁 |
+| Evaluation REJECT | 明确违反已定义门禁 |
+| INCONCLUSIVE | 测量不稳定、覆盖不足或证据未齐 |
+| Deployed / Healthy | 对应的确切版本已部署并通过健康验证 |
+| Champion | 按发布策略确定的当前推荐版本，须与实际流量状态核对 |
+
+工作流绿灯不等于新模型上线。不要将任意布尔值或单个 Alias 当作完整的发布状态。
+
+### 12.6 · 训练成本与尽早失败
+
+假设 8 卡 SFT 运行 2 小时，训练消耗 16 GPU-hours；若配置校验提前发现错误，可避免这一笔 GPU 占用。若独立评测在 1 卡上每次 6 分钟，从 1 次增加到 5 次，额外消耗 0.4 GPU-hours（不含其他成本）。
+
+CPU-hours 与 GPU-hours 是不同资源单位，不能直接相除得出经济成本倍率。可按实际费率分别计算：
+
+~~~text
+total_cost = sum(device_hours × device_hourly_price)
+           + storage + network + agent_api + other_cost
+~~~
+
+并非所有评测都很便宜；分布式 Serving 回归、长上下文测试和大规模质量评测可能成为瓶颈。应依据风险与实际资源成本安排门禁。
+
+## 13 · 从 MLOps 到 Agent Harness：候选也需要生命周期管理
+
+模型流水线提供了一个重要抽象：将候选实现、实验记录、验收与实际部署解耦。对 AI Infra 的 Agent 优化，同样可以建立 Workload Registry 与 Candidate Registry，而不必将所有逻辑塞进 Agent Prompt。
+
+| MLOps | Agent-driven AI Infra |
+| --- | --- |
+| Dataset revision | Workload / trace revision |
+| Training config | Optimization constraints / search config |
+| Training run | Agent search run |
+| Checkpoint | Candidate Patch / Runtime policy |
+| Model registry | Candidate registry |
+| Model evaluation | Correctness / performance / regression |
+| Champion | Best validated implementation for a specified scope |
+| Model rollback | Runtime fallback / version rollback |
+
+候选记录至少包含 baseline SHA、candidate SHA、模型与硬件版本、测试协议、日志和 Profile URI、性能分布、适用范围、搜索预算及门禁状态。最佳候选应按 workload 与硬件范围确定，不应假设全局只有一个 Champion。
+
+### 13.1 · 多 Agent 与确定性工作流的边界
+
+Agent Harness 管理外层迭代：观察、提出优化假设、选择工具、记录历史、决定下一轮实验。Argo 或其他工作流引擎可负责编排每一轮有明确依赖关系的实验任务。一个 DAG 无须包含 Agent 的完整递归反馈循环；外层控制器可以提交新的 Workflow，管理停止条件及预算。
+
+建议复用 [Atrex Kernel Agent](https://github.com/alibaba/atrex-kernel-agent)、[GEAK](https://github.com/AMD-AGI/GEAK)、[KernelAgent](https://github.com/meta-pytorch/KernelAgent) 和 [TIRx Harness](https://github.com/mlc-ai/TIRx-harness) 的公开思路，先验证兼容性，再决定是否集成。本文不声称已部署这些框架或建立完整多 Agent 系统。
+
+### 13.2 · 面向分布式推理的双时间尺度架构
+
+慢速控制环由 Agent 分析 Runtime State、提出调度/显存/通信/算子优化策略，提交独立实验；快速运行环由 SGLang 等 Runtime 根据经过验证的轻量策略处理实时请求。不要让大型语言模型逐 Token 参与关键路径上的调度决策。
+
+在长上下文 MoE Serving 中，候选策略可能涉及专家负载、KV Residency、循环状态、投机解码与通信压力。局部改善可能增加其他资源开销，因此必须在同一 workload 下验证 TTFT、TPOT、Goodput、显存和成本。
+
+这也是本文与[融合边界、GPU 调度与 Agent 驱动优化](/blog/2026/12/09/megakernel-agent-driven-optimization/)的连接点：Agent 生成候选，Harness 管理实验，独立 Evaluator 提供证据，CI/CD 控制交付。多 Agent 是否优于单 Agent，以及预算感知实验选择是否优于人工规则、随机搜索或其他优化方法，需要在同等资源预算下通过对照实验验证。
+
+**Model Lifecycle、Runtime Engineering、Agent Harness 是三条不同但可共享基础设施的研发链。它们的共同目标不是让所有流程无限自动化，而是让每一个被交付的模型、代码和策略都有可复现、可审计的证据。**
+
+
 ---
 
 ## 参考资料
@@ -360,5 +565,7 @@ Worker Agent 可以探索 Tile、Warp、Fusion 和通信策略，但不能修改
 - [GitHub Actions 官方文档](https://docs.github.com/en/actions)；[SGLang PR Test Workflow](https://github.com/sgl-project/sglang/blob/main/.github/workflows/pr-test.yml)
 - SGLang 公开案例：[DP Health #35721](https://github.com/sgl-project/sglang/pull/35721)、[PP Stream #47614](https://github.com/sgl-project/sglang/pull/47614)、[EPLB #48404](https://github.com/sgl-project/sglang/pull/48404)、[DCP A2A #49455](https://github.com/sgl-project/sglang/pull/49455)
 - PyTorch：[Tensor.record_stream](https://docs.pytorch.org/docs/stable/generated/torch.Tensor.record_stream.html)
+- 《AI Infra 学习记录 Day35：CI/CD for ML》，阅读材料（原文链接未提供）；第 12 章重新整理其示例与工程边界。
+- 模型流水线官方文档：[Argo Workflows](https://argo-workflows.readthedocs.io/en/latest/)、[Kubeflow Trainer](https://github.com/kubeflow/trainer)、[DVC](https://doc.dvc.org/)、[MLflow Model Registry](https://mlflow.org/docs/latest/ml/model-registry/)、[KServe](https://kserve.github.io/website/)。
 
 *说明：PR 案例使用此前文章整理的公开证据，不代表最新合并状态；测试数据仅对应当时配置。本文未披露内部流水线配置、内部日志或生产数据。*
