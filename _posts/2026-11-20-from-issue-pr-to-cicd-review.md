@@ -2,9 +2,9 @@
 layout: post
 title: "AI Infra 的 CI/CD：从 Issue、PR 到 Agent 质量门禁"
 date: 2026-11-20 09:00:00 +0800
-last_modified_at: 2026-12-04 20:12:00 +0800
+last_modified_at: 2026-12-09 10:40:00 +0800
 lang: zh-CN
-summary: "从 SGLang 开源协作与 GPU 回归出发，理解 CI/CD、风险驱动测试、准入准出 Agent，以及多 Agent 算子优化背后的 Evaluation Infrastructure。"
+summary: "从 SGLang 开源协作与 GPU 回归出发，理解 CI/CD、风险驱动测试和 Agent 质量门禁；进一步参考 vLLM、KernelAgent 等公开实践，拆解 GPU Runner、性能门禁与 Evaluation Infrastructure 的搭建。"
 tags: [AI-Infra, CI-CD, SGLang, Testing, Code-Review, Agent, GPU]
 ---
 
@@ -14,7 +14,7 @@ AI Coding 让代码生成越来越快，但在训练与推理系统中，一段�
 
 > **AI Coding 扩大候选实现的生产能力；CI/CD 保障交付过程；Evaluation Infrastructure 决定我们能否可靠地判断候选实现的质量。**
 
-本文于 2026 年 12 月 4 日更新，参考得物技术关于准入准出 Agent 的公开实践，并结合 SGLang 公开 Issue/PR 讨论训推系统的工程挑战。文中的 Agent 架构是个人设想，不代表实习所在公司的内部实现。
+本文于 2026 年 12 月 4 日、12 月 9 日更新，参考得物技术关于准入准出 Agent 的公开实践，并结合 SGLang 公开 Issue/PR 讨论训推系统的工程挑战。文中的 Agent 架构是个人设想，不代表实习所在公司的内部实现。
 
 <p align="center"><a href="/assets/posts/cicd-issue-pr-review-overview.svg?v=20261204b"><img src="/assets/posts/cicd-issue-pr-review-overview.svg?v=20261204b" width="100%" alt="Issue、PR、CI、Review、Merge 与部署的工程协作链路"></a></p>
 
@@ -159,6 +159,198 @@ Evaluator 至少需要四类约束：
 AI 能帮助写实现、生成测试和分析日志，但贡献者仍需要解释 Diff、理解系统机制、选择正确的实验变量，并对结果和边界负责。尤其对性能工程而言，不能把 GPU 利用率、Kernel Latency 或某个固定并发下的吞吐当作唯一的优化目标。
 
 **当代码越来越容易生成时，可靠的评估机制反而成为系统优化的关键基础设施。**
+
+
+## 08 · 公开案例：生产级 GPU CI 如何搭建？
+
+前面的内容讨论了为什么要验证、验证哪些风险。下面进一步讨论实际基础设施的建设。建议先读 vLLM 的生产级 CI 复盘，再对照 SGLang 的分层测试和 KernelAgent 的独立评测。以下案例是各项目公开实践，不是本人搭建或运营过的完整生产系统。
+
+| 公开资料 | 值得研究的实现 | 对应基础设施层 |
+| --- | --- | --- |
+| [vLLM · Keeping vLLM Production Quality](https://vllm-project.github.io/2026/07/16/keeping-vllm-production-quality.html) | Buildkite、GPU 资源池、构建缓存、性能回归及发布 | CI Control Plane / Runner / Observability |
+| [vLLM ci-infra](https://github.com/vllm-project/ci-infra) | 基础设施配置与自动化 | Infrastructure as Code |
+| [SGLang CI Migration #8845](https://github.com/sgl-project/sglang/issues/8845) · [PR Workflow](https://github.com/sgl-project/sglang/blob/main/.github/workflows/pr-test.yml) | 按风险与资源需求分层测试、减少 PR 反馈时间 | Test Selection / GPU Scheduling |
+| [FlashInfer CI & Performance Regression #65](https://github.com/flashinfer-ai/flashinfer/issues/65) · [Contribution Guide](https://github.com/flashinfer-ai/flashinfer/blob/main/CONTRIBUTING.md) | 算子库正确性与性能回归的建设讨论 | Kernel Evaluation |
+| [PyTorch KernelAgent](https://github.com/meta-pytorch/KernelAgent) · [技术博客](https://pytorch.org/blog/kernelagent-hardware-guided-gpu-kernel-optimization-via-multi-agent-orchestration/) | 硬件反馈、多 Agent 探索、独立评测及跑分资源互斥 | Agent Optimization |
+| [Atrex-Bench](https://github.com/alibaba/atrex-bench) | AI 生成 Kernel 的基准评测 | Benchmark Infrastructure |
+
+注意：Issue 中的目标和建议不等于已经落地的配置；仓库与博客会持续变化，应以目标版本的工作流为准。
+
+### 8.1 · CI 本身也是一个分布式调度系统
+
+<figure class="technical-figure">
+  <a href="/assets/posts/cicd-gpu-infra-architecture.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/cicd-gpu-infra-architecture.svg" width="100%" alt="GPU CI 控制面、异构 Runner、独立评测与交付链路" loading="lazy" decoding="async"></a>
+  <figcaption>图 4 · 参考公开项目抽象的建议架构，不是 vLLM 或 SGLang 的实际部署拓扑。<a href="/assets/posts/cicd-gpu-infra-architecture.svg" target="_blank" rel="noopener noreferrer">查看高清图 ↗</a></figcaption>
+</figure>
+
+在 vLLM 的公开实践中，Buildkite 编排任务，异构 GPU Runner 负责执行测试，缓存机制减少重复编译，CI 和性能 Dashboard 分别观察基础设施与产品性能。轻量设备测试可利用适合的 MIG 切分或共享资源，严肃性能评测则应隔离资源竞争。
+
+| Serving Infra | CI Infra |
+| --- | --- |
+| Request Scheduler | Pipeline / Job Scheduler |
+| GPU Worker | GPU Runner |
+| Hardware-aware Routing | Runner Labels / Queue |
+| KV Cache / Prefix Reuse | 镜像与编译缓存（仅类比资源复用，不是相同机制） |
+| SLO / Goodput | PR feedback time / valid test completion |
+| TCO | GPU-hours / cost per validated change |
+
+因此，CI 也需要管理 GPU 资源、任务优先级、排队、失败重试、弹性扩缩和成本。更完整的系统应区分基础设施失败（如 Runner 失联）与产品回归（如断言失败），不能通过无条件重试掩盖 flaky test。
+
+公开观测入口：[vLLM CI Dashboard](https://ci.vllm.ai/) · [vLLM Performance Dashboard](https://perf.vllm.ai/) · [SGLang CI Stats](https://github.com/sgl-project/sglang-ci-stats)。
+
+## 09 · 从零搭建：GitHub Actions + GPU Runner
+
+### 9.1 · 最小可用技术栈
+
+不需要从 Kubernetes 开始。先在私有可信仓库和独立 Linux GPU 机器中跑通单卡正确性与性能回归，再扩展到分布式和弹性资源池。
+
+| 层 | MVP | 扩展方案 |
+| --- | --- | --- |
+| CI 编排 | GitHub Actions | Buildkite / GitLab CI |
+| Runner | 独立 Linux GPU 主机 | 临时隔离 Runner / Kubernetes GPU Job |
+| 环境 | 固定 CUDA/PyTorch 容器 | 镜像 Digest、Registry、编译缓存 |
+| Correctness | Pytest + PyTorch Reference | 多架构、Graph、多机测试矩阵 |
+| Performance | CUDA Event / Triton Benchmark | Nsight、Serving Benchmark、性能历史库 |
+| Evidence | JSON、JUnit、CI Artifacts | 对象存储 + ClickHouse / Grafana |
+| CD | 版本化镜像 + 人工审批 | Canary、Helm / Argo CD、自动回滚 |
+
+### 9.2 · 仓库与执行环境
+
+~~~text
+gpu-kernel-eval-infra/
+  .github/workflows/
+    cpu-pr.yml
+    gpu-test.yml
+    nightly.yml
+    release.yml
+  kernels/             # 候选与基线实现
+  tests/               # correctness / graph / async / distributed
+  benchmarks/          # microbench / serving / comparison
+  configs/             # workload manifest / gate policy
+  agents/              # planner / profiler / worker
+  scripts/             # environment collection / profiling
+  Dockerfile
+  README.md
+~~~
+
+上述是建议目录，不是已发布的可运行项目。实施时先编写 Reference、测试和固定 workload，再接入 CI，避免先写 Pipeline 却没有有效的验收标准。
+
+在独立 Linux GPU 机器上安装兼容的驱动、Docker（若采用容器）、NVIDIA Container Toolkit 和固定版本依赖，先运行 nvidia-smi 并验证 PyTorch CUDA 可用。然后在可信私有仓库 Settings → Actions → Runners → New self-hosted runner 获取注册命令，为 Runner 添加 gpu 标签。具体注册流程见 [GitHub 官方文档](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/adding-self-hosted-runners)。
+
+**安全边界：不要将个人常用电脑、含内部凭据的服务器或公司机器注册到公开仓库，不要在持久化自托管 Runner 上执行不可信 PR。** 生产中使用隔离、短生命周期的执行环境、最小权限 Token、受保护分支以及审核后的触发机制；Agent 无权修改 Runner 管理策略、发布凭据或独立评测基准。
+
+### 9.3 · 第一个 GPU CI Workflow
+
+下面是教学模板：在受信任的私有仓库、预装依赖的独立 GPU Runner 上，由维护者手动触发。需要先实现列出的测试和 benchmark 脚本；它不是开箱即用的生产工作流。
+
+~~~yaml
+name: GPU Kernel Validation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dedicated-gpu-benchmark
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: [self-hosted, linux, gpu]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Environment
+        run: |
+          mkdir -p results
+          nvidia-smi | tee results/gpu.txt
+          git rev-parse HEAD > results/commit.txt
+          python -c "import torch; assert torch.cuda.is_available()"
+      - name: Correctness
+        run: pytest tests/test_correctness.py tests/test_cuda_graph.py tests/test_async.py --junitxml=results/test.xml
+      - name: Benchmark
+        run: python benchmarks/benchmark_kernel.py --output results/benchmark.json
+      - name: Performance gate
+        run: python benchmarks/compare_baseline.py
+      - name: Preserve evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpu-test-results
+          path: results/
+~~~
+
+这里的 concurrency 仅约束相同仓库中共享 group 的 Actions 运行，并不能保证整台 GPU 独占。跨仓库、跨进程或多 Agent 测量需要独立的资源租约、调度器或 Benchmark Lock。生产环境还应审核并固定第三方 Action 到可信 commit SHA，避免依赖可移动版本标签。
+
+## 10 · PDL / Megakernel：如何构造实际验收矩阵？
+
+详见配套文章 [从 MegaMoE 到 Megakernel：融合边界、GPU 调度与 Agent 驱动优化](/blog/2026/12/09/megakernel-agent-driven-optimization/)。PDL 允许依赖 Kernel 提前执行独立工作，但不消除数据依赖；若 Host 启用了 PDL 而设备侧依赖同步未生效，可能出现静默错误。可参考 [SGLang #20043](https://github.com/sgl-project/sglang/issues/20043) 的公开问题报告，而不是把它与 PP Stream 内存生命周期问题混为一谈。
+
+| 测试层 | 最低验证内容 |
+| --- | --- |
+| Reference | 对比可信实现；多随机种子、边界 Shape、NaN/Inf、按 dtype 定义容差 |
+| Async | PDL ON/OFF、Graph Capture/Replay、多 Stream 压力与依赖同步 |
+| Distributed | 多 Rank、通信拓扑、偏斜负载、超时及长稳 |
+| Microbenchmark | 同设备同配置的 CUDA Event 延迟、重复测量与方差 |
+| Serving | TTFT、TPOT、P99、有效吞吐、峰值显存、错误率及 SLO |
+| Compatibility | 不支持的硬件、精度或 Shape 明确报错或受控 fallback |
+
+[NVIDIA Compute Sanitizer](https://docs.nvidia.com/compute-sanitizer/ComputeSanitizer/index.html) 可接入高风险测试或 Nightly：
+
+~~~bash
+compute-sanitizer --tool memcheck --error-exitcode 1 python tests/reproduce.py
+compute-sanitizer --tool racecheck --error-exitcode 1 python tests/reproduce.py
+compute-sanitizer --tool synccheck --error-exitcode 1 python tests/reproduce.py
+compute-sanitizer --tool initcheck --error-exitcode 1 python tests/reproduce.py
+~~~
+
+memcheck 关注非法内存访问，racecheck 主要关注 Shared Memory hazard，synccheck 检查线程同步用法，initcheck 检测未初始化的设备全局内存访问。它们不是跨 Kernel、跨 GPU 数据依赖的完整证明，仍需真实异步执行和通信测试。Sanitizer 带来的运行开销也不应计入正常 benchmark。
+
+### 10.1 · 性能门禁不是只比较两个数字
+
+固定模型版本、输入、精度、GPU 型号与拓扑、驱动、镜像 Digest、Graph 模式、Warmup 和采样方法。对于微基准，用正确的 GPU 计时及同步方式避免只测到 CPU enqueue；对于 Serving，报告请求分布、并发和实际输出长度。
+
+~~~text
+speedup = median(baseline_latency) / median(candidate_latency)
+
+PASS = correctness_pass
+       AND required_coverage_complete
+       AND performance_policy_pass
+       AND resource_limits_pass
+~~~
+
+性能阈值要根据基线噪声与业务目标预先制定。比如允许不超过 2% 的退化只是一个示例，不能在所有负载上一概采用。基线和候选宜交错重复测量；不确定的结果标记为 INCONCLUSIVE 并复测，而不是强行归为 PASS。未跑测试、基础设施错误、数值失败与性能回归应有独立状态。
+
+## 11 · Agent Evaluation Infrastructure：内外双循环
+
+<figure class="technical-figure">
+  <a href="/assets/posts/megakernel-agent-evaluation.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/megakernel-agent-evaluation.svg" width="100%" alt="多粒度融合与 Agent 搜索、正确性及性能门禁" loading="lazy" decoding="async"></a>
+  <figcaption>图 5 · 复用 Megakernel 专题总览，连接 Kernel 优化和 CI/CD。<a href="/assets/posts/megakernel-agent-evaluation.svg" target="_blank" rel="noopener noreferrer">查看原图 ↗</a></figcaption>
+</figure>
+
+KernelAgent 的公开实践强调硬件 Profiling 反馈及独立评测。借鉴其思路，可以把工程体系分成两套闭环：
+
+| | Inner Loop：候选搜索 | Outer Loop：可信交付 |
+| --- | --- | --- |
+| 输入 | Baseline、Profiler、优化假设 | 候选 Patch、目标 SHA、验收策略 |
+| 执行 | Planner / Worker / Profiler / Evaluator | PR CI、独立回归、Review、CD |
+| 目标 | 寻找更好的合法实现 | 防止搜索过拟合和系统级退化 |
+| 输出 | 候选、运行证据及失败原因 | 已审核版本、发布产物与监控证据 |
+
+Worker Agent 可以探索 Tile、Warp、Fusion 和通信策略，但不能修改 Reference、隐藏失败或自行放宽验收阈值。Evaluator 应在隔离环境使用维护者控制的测试版本，保留不暴露给搜索过程的测试负载，使用独占 GPU 或统一调度锁，并为每个候选记录 GPU-hours 和结果。
+
+结合 Atrex-Bench 等公开算子评测项目，可以进一步研究真实 workload 覆盖与跨 DSL、跨硬件的适配；不能把某个算子 Benchmark 的收益直接宣称为完整模型收益。
+
+### 11.1 · 建设路线与验收产物
+
+| 阶段 | 交付物 | 验收标准 |
+| --- | --- | --- |
+| M1 | RMSNorm / Softmax / RoPE 单卡 Reference 与候选 | 正确性测试能检出故意植入的错误 |
+| M2 | GPU Runner、固定镜像及 benchmark | 基线可复现，失败阻断，Artifact 可追溯 |
+| M3 | Profiler + Agent 搜索闭环 | 候选分支隔离、预算可控、评测独立 |
+| M4 | PDL / Graph / 多卡回归 | 能覆盖依赖同步、内存生命周期及通信风险 |
+| M5 | Serving 性能历史与灰度发布 | SLO、资源成本、回滚与版本证据完整 |
+
+最终优化的不是 CI Job 数量，而是单位 GPU 成本下可靠交付的优化数量。这个系统本身也可以用排队时间、Runner 利用率、有效回归发现率、Flaky Test 率和单位候选评测成本来衡量。
+
 
 ---
 
