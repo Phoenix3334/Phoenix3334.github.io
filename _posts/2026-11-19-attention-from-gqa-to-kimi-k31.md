@@ -472,6 +472,58 @@ S_t = S_{t-1} × T_t + H_t
 
 其中 `T_t` 是由门控和 Key 决定的转移，`H_t` 是新增项。Chunk-wise 算法利用这种结构，将块内部分操作变成矩阵计算；同一请求的块间状态传递仍需处理依赖，而不是“所有 Token 的递推状态都可以同时算完”。这也解释了 [Kimi Linear 论文](https://arxiv.org/abs/2510.26692) 为什么强调专用 Chunk-wise Kernel：**模型表达能力、并行度和状态读写成本必须一起权衡**。
 
+### 从控制论的 SSM 看 Mamba、GDN 与 KDA：真正变化的是状态转移矩阵
+
+经典控制论的连续状态空间模型（State Space Model, SSM）写作：
+
+~~~text
+dh/dt = A h + B x
+y     = C h + D x
+
+离散化：
+h_t = A_bar h_{t-1} + B_bar x_t
+y_t = C h_t + D x_t
+~~~
+
+A 决定旧状态如何演化，B 决定输入如何写入，C 决定状态如何被读出，D 表示直接传递。现代 Selective SSM 的部分离散系数依赖输入；它不是一个固定的经典线性时不变系统。Mamba-1 中连续 A 是学习得到的固定对角参数，时间步长 Δ_t 依赖输入，离散转移 A_bar,t = exp(Δ_t A)，B、C 也由输入选择。Mamba-2 则在单 Head 内将转移约束为标量乘单位矩阵，使 SSD（Structured State Space Duality）能利用分块矩阵乘法。
+
+沿用上文 S ∈ R^(d_v × d_k) 的行向量状态约定，统一写成：
+
+~~~text
+S_t = S_{t-1} T_t + U_t
+o_t = S_t q_t
+~~~
+
+| 序列混合机制 | 单步转移 T_t（示意） | 状态更新特点 |
+| --- | --- | --- |
+| 普通 Linear Attention | I | 外积累加 |
+| Mamba-1 | Diag(exp(Δ_t a)) | 不同状态维度不同衰减；此处为单通道结构示意 |
+| Mamba-2 | α_t I | 单 Head 内标量衰减 |
+| GLA（单侧门控形式） | Diag(α_t) | 逐通道衰减 |
+| DeltaNet | I − β_t k_t k_tᵀ | 误差驱动的低秩修正 |
+| GDN | α_t (I − β_t k_t k_tᵀ) | 标量衰减 + Delta Rule |
+| KDA | G_t (I − β_t k_t k_tᵀ) | 逐通道衰减 + Delta Rule |
+
+这里 G_t = Diag(α_t)，不是经典 ABCD 方程里的直接传递矩阵 D。Mamba-1 的实际状态张量与 KDA 不同，表格比较的是转移结构而非共享相同张量布局。KDA 展开后：
+
+~~~text
+S_bar = S_prev G_t
+v_hat = S_bar k_t
+e     = v_t − v_hat
+S_t   = S_bar + β_t e k_tᵀ
+
+T_t = G_t − β_t (G_t k_t) k_tᵀ
+U_t = β_t v_t k_tᵀ
+~~~
+
+这就是特殊的 DPLR（Diagonal Plus Low Rank）转移结构。Delta Rule 可以理解为在衰减后的状态上，对 1/2 ||S k_t − v_t||² 做一步在线梯度下降，与 LMS 自适应滤波的误差反馈思想类似，但不意味着 KDA 实现了完整的控制器或经典观测器。无需显式构造稠密 T_t：对角缩放、矩阵向量乘和外积修正即可实现 O(d_v d_k) 单步更新；一般稠密转移则需要 O(d_v d_k²)。
+
+**Mamba 与 Transformer 并列，为什么 KDA 仍属于 Transformer-style 模型？** 因为模型架构和 Token Mixer 不是同一层概念。原始 Mamba 重设计了整个 Block（投影、局部卷积、Selective SSM、门控），而 Linear Attention 可以替换 Transformer-style Block 中的 Attention，保留残差、Norm 和 FFN/MoE。Mamba-2 的 SSD 说明特定结构的 SSM 与带结构化因果掩码的 Linear Attention 存在数学对偶，不代表任意 Softmax Attention 都与 Mamba 等价。
+
+从 AI Infra 视角还要区分三个对象：**SSM 是数学描述，T_t 是更新规则中的转移矩阵，Recurrent State S_t 才是需要跨 Decode step 保留的运行时数据。** SGLang 的 Mamba Pool / SSM State 命名可以覆盖 KDA、GDN 等递推机制，不意味着这些模型采用原始 Mamba Block。
+
+理论参考：[Mamba](https://arxiv.org/abs/2312.00752)、[Mamba-2 / SSD](https://arxiv.org/abs/2405.21060)、[Kimi Linear / DPLR](https://arxiv.org/abs/2510.26692)。容量与跨模型性能归因分别见下文及[推理压测与 TCO](/blog/2026/11/19/benchmark-capacity-token-cost/)。
+
 ## 5. Kimi K3 → K3.1：为什么同一个模型里既有 KDA 又有 DSA？
 
 Kimi K3 总计 **93 层**，其中 **69 层 KDA + 24 层 Gated MLA**。绝大多数层用 KDA 的递推状态处理历史，一部分层仍通过 MLA 直接访问历史 Token。这类混合结构的思路是让固定状态与显式历史访问各自发挥作用。
