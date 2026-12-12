@@ -232,6 +232,15 @@ Linear Attention / SSM 降低的是序列混合机制的历史状态成本。对
 
 **KDA 优势主要体现为随 L 增长时成本曲线更平缓，而不是无条件让所有模型的绝对 TPS 更高。** 短上下文中，固定大小的 Recurrent State 读写甚至可能比小型压缩 KV 更昂贵；长上下文中则可能出现交叉点，具体取决于实际状态大小、读写放大、带宽、Kernel 与并行策略。
 
+
+<p align="center">
+  <a href="/assets/posts/tco-kda-scaling-vs-model-size.svg" target="_blank" rel="noopener noreferrer" title="打开 SVG 原图">
+    <img src="/assets/posts/tco-kda-scaling-vs-model-size.svg" width="100%" loading="lazy" alt="KDA 与历史 KV 读取的趋势、K3 与 DeepSeek Flash 激活参数量对比及性能归因维度">
+  </a>
+</p>
+
+*补充图 · 序列扩展性、参数计算负担与端到端关键路径必须分开分析。*
+
 对于 Nsys 归因，可用下面的教学例子：如果某次 Prefill 的关键路径中 MoE GEMM 占 89%，即使剩余 11% 全部消除，理论整体加速上限也只有 1/0.89 ≈ 1.124。这里的 89% 仅为 Amdahl 示例，并非公开的 K3 实测；Kernel 累计 GPU 时间占比也不等同于关键路径占比。不能用 Prefill 的归因直接解释 Decode。
 
 | 实验 | 控制变量与观测 | 回答什么问题 |
