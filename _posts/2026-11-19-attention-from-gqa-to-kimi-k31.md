@@ -504,6 +504,15 @@ o_t = S_t q_t
 | GDN | α_t (I − β_t k_t k_tᵀ) | 标量衰减 + Delta Rule |
 | KDA | G_t (I − β_t k_t k_tᵀ) | 逐通道衰减 + Delta Rule |
 
+
+<p align="center">
+  <a href="/assets/posts/attention-ssm-transition-matrices.svg" target="_blank" rel="noopener noreferrer" title="打开 SVG 原图">
+    <img src="/assets/posts/attention-ssm-transition-matrices.svg" width="100%" loading="lazy" alt="控制论 SSM 与 Linear Attention、Mamba、DeltaNet、GDN、KDA 的状态转移矩阵结构对比">
+  </a>
+</p>
+
+*补充图 · 从对角矩阵到 DPLR：转移规则不同，但递推状态的持久化语义可以统一。*
+
 这里 G_t = Diag(α_t)，不是经典 ABCD 方程里的直接传递矩阵 D。Mamba-1 的实际状态张量与 KDA 不同，表格比较的是转移结构而非共享相同张量布局。KDA 展开后：
 
 ~~~text
@@ -519,6 +528,15 @@ U_t = β_t v_t k_tᵀ
 这就是特殊的 DPLR（Diagonal Plus Low Rank）转移结构。Delta Rule 可以理解为在衰减后的状态上，对 1/2 ||S k_t − v_t||² 做一步在线梯度下降，与 LMS 自适应滤波的误差反馈思想类似，但不意味着 KDA 实现了完整的控制器或经典观测器。无需显式构造稠密 T_t：对角缩放、矩阵向量乘和外积修正即可实现 O(d_v d_k) 单步更新；一般稠密转移则需要 O(d_v d_k²)。
 
 **Mamba 与 Transformer 并列，为什么 KDA 仍属于 Transformer-style 模型？** 因为模型架构和 Token Mixer 不是同一层概念。原始 Mamba 重设计了整个 Block（投影、局部卷积、Selective SSM、门控），而 Linear Attention 可以替换 Transformer-style Block 中的 Attention，保留残差、Norm 和 FFN/MoE。Mamba-2 的 SSD 说明特定结构的 SSM 与带结构化因果掩码的 Linear Attention 存在数学对偶，不代表任意 Softmax Attention 都与 Mamba 等价。
+
+
+<p align="center">
+  <a href="/assets/posts/attention-architecture-runtime-state.svg" target="_blank" rel="noopener noreferrer" title="打开 SVG 原图">
+    <img src="/assets/posts/attention-architecture-runtime-state.svg" width="100%" loading="lazy" alt="Transformer、混合 Transformer 与 Mamba 的架构、Token Mixer 和 Runtime State 三层关系">
+  </a>
+</p>
+
+*补充图 · 模型架构、序列混合机制与运行时数据对象属于不同抽象层。*
 
 从 AI Infra 视角还要区分三个对象：**SSM 是数学描述，T_t 是更新规则中的转移矩阵，Recurrent State S_t 才是需要跨 Decode step 保留的运行时数据。** SGLang 的 Mamba Pool / SSM State 命名可以覆盖 KDA、GDN 等递推机制，不意味着这些模型采用原始 Mamba Block。
 
