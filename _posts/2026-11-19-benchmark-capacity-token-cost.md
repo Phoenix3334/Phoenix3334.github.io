@@ -215,6 +215,34 @@ s：这部分自身的加速倍数
 
 从论文的角度看，[vLLM / PagedAttention（SOSP 2023）](https://arxiv.org/abs/2309.06180)在其评测条件下实现了相对 FasterTransformer、Orca 等基线 **2–4 倍**的吞吐提升，并保持相近时延。其核心不是让每个 GEMM 都快 2–4 倍，而是改善 KV Cache 的内存管理，使更多请求可以稳定组成 Batch。**理论上，固定成本下 Goodput 增加会降低单位请求或 Token 成本；实际降幅仍取决于瓶颈是否转移、冗余、流量与新增开销。** 这是下一节成本模型要解决的事。
 
+### KDA 有利于长上下文 Serving，为什么大模型的绝对 TPS 仍可能更低？
+
+Linear Attention / SSM 降低的是序列混合机制的历史状态成本。对固定维度的递推层，最新 State 的容量与活动请求数 B 成正比，而非 B×L；单 Token Decode 的状态更新成本不随历史长度 L 增长。Full Attention 层仍需访问历史，Hybrid 模型也仍需保留这些层的 KV。更详细的[状态转移矩阵](/blog/2026/11/19/attention-from-gqa-to-kimi-k31/)与[状态容量及 Admission](/blog/2026/12/07/hybrid-runtime-state-transfer/#performance)分别见前两篇。
+
+但跨模型的绝对吞吐不能直接用来判断 Attention 机制优劣。以公开模型卡为例：
+
+| 模型 | 参数规模（公开口径） | 每 Token 激活参数 |
+| --- | --- | --- |
+| [Kimi K3](https://huggingface.co/moonshotai/Kimi-K3) | 约 2.8T | 约 104B |
+| [DeepSeek-V4.1-Flash](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash) | 552B backbone，另有 Memory Module | Prefill 约 8B；Decode 约 16B |
+
+仅以 Decode 激活参数比较，两者约相差 6.5 倍。若把活跃参数粗略视为每 Token 参与一次乘加的线性层权重，则 FLOPs/token ≈ 2P_active 是一种量级估算，而非完整 FLOPs 统计。两者对应约 208 与 32 GFLOPs/token 的名义量级，不能把这个比值直接当成实际速度差。不同模型的激活参数统计口径、Attention 计算、Embedding / LM Head、Memory Lookup、量化、专家路由、权重复用、通信、并行布局与硬件效率均会影响结果。
+
+总参数量更直接影响模型常驻权重显存及部署规模；激活参数量更适合初步估算每 Token 计算负担。低并发 Decode 还要看实际读取的权重字节；高并发时 MoE Expert GEMM 利用率、专家负载和 All-to-All 也会改变关键路径。DeepSeek Flash 自身还采用 KV 压缩等优化，不应将它视为未经优化的标准 Full Attention 基线。
+
+**KDA 优势主要体现为随 L 增长时成本曲线更平缓，而不是无条件让所有模型的绝对 TPS 更高。** 短上下文中，固定大小的 Recurrent State 读写甚至可能比小型压缩 KV 更昂贵；长上下文中则可能出现交叉点，具体取决于实际状态大小、读写放大、带宽、Kernel 与并行策略。
+
+对于 Nsys 归因，可用下面的教学例子：如果某次 Prefill 的关键路径中 MoE GEMM 占 89%，即使剩余 11% 全部消除，理论整体加速上限也只有 1/0.89 ≈ 1.124。这里的 89% 仅为 Amdahl 示例，并非公开的 K3 实测；Kernel 累计 GPU 时间占比也不等同于关键路径占比。不能用 Prefill 的归因直接解释 Decode。
+
+| 实验 | 控制变量与观测 | 回答什么问题 |
+| --- | --- | --- |
+| 固定 B，扫描 L | 固定模型、精度、硬件、并行与输出长度；测 TPOT、KV/State 字节及带宽 | 长上下文扩展性 |
+| 固定 L，扫描 B | 测有效 Batch、State Slot/KV Page 使用率、排队与 goodput | 高并发容量及资源失衡 |
+| 固定 B、L，拆 Prefill/Decode Trace | GEMM、Attention/State Kernel、EP 通信、同步、重叠与关键路径 | 真正的计算/访存/通信瓶颈 |
+| 跨模型、同服务约束 | 统一 TTFT/TPOT SLO、请求分布、精度和 GPU 成本；同时标注模型质量与硬件规模差异 | tokens/s/GPU、SLO goodput 与单位有效 Token 成本 |
+
+若要证明 KDA 本身带来的收益，理想实验是同一骨架和接近的参数规模下对不同 Token Mixer 做消融；跨模型 Benchmark 只能反映整套模型与系统组合的表现。最终结论仍需要匹配配置和实际 Trace 支持，不能把参数量差距写成已经验证的唯一根因。
+
 ## 4. 11 倍的吞吐从哪里来？系统效率比纸面算力更值得研究
 
 文章里最容易让人记住的是“950DT 比 910B4 快 11 倍”。这个数字并非凭空出现：报告第 3 页以 GLM5.2、16K/2K 负载为参考，给出了下面一组单台 8 卡设备的对比。
