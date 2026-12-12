@@ -264,6 +264,15 @@ c_kv 必须按实际 GQA/MLA/DSA 缓存格式计算，c_state 必须按实际并
 | L 翻倍，B 不变 | ×2 | 不变 |
 | B、L 同时翻倍 | ×4 | ×2 |
 
+
+<p align="center">
+  <a href="/assets/posts/hybrid-state-capacity-admission.svg" target="_blank" rel="noopener noreferrer" title="打开 SVG 原图">
+    <img src="/assets/posts/hybrid-state-capacity-admission.svg" width="100%" loading="lazy" alt="固定并发扫描上下文长度时 KV 线性增长而 State 不变，固定长度扫描并发时两者线性增长，以及双内存池准入约束">
+  </a>
+</p>
+
+*补充图 · 两条容量曲线与双资源预算：固定上下文不等于固定请求数。*
+
 原因是 KV 是按 Token 追加的历史记录，而 Recurrent State 是不断更新的固定维度矩阵 S_t。SSM 描述状态如何更新，转移矩阵不是这里需要为每个请求长期缓存的历史状态。具体数学形式见[注意力机制综述](/blog/2026/11/19/attention-from-gqa-to-kimi-k31/)。
 
 若采用独立的 KV 与 State Pool，忽略其他限制，对等长请求可写出简化容量上限：
