@@ -243,6 +243,45 @@ T_handoff ≈ critical_path(
 
 假设某个 Decode engine 有 100 个可用递推槽，KV 资源能容纳 160 条当前长度的请求，其他限制支持 120 条，则有效并发至多 100。即使 KV usage 不高，仍可能因 state pool 耗尽无法准入。这里的 100/160/120 为教学数字，不是 K3 实测。
 
+#### 为什么 Recurrent State 与并发线性相关，而与上下文长度无关？
+
+在固定模型配置下，设 B 为当前活动请求数，L_i 为第 i 个请求的有效上下文长度，N_r 为递推层数，H_s 为每层本地状态 Head 数，d_k、d_v 为状态矩阵维度，s 为状态元素字节数。暂不考虑卷积、对齐、快照、前缀共享和副本：
+
+~~~text
+KV bytes        ≈ c_kv × Σ_i L_i
+Recurrent bytes = B × N_r × H_s × d_k × d_v × s
+                = B × c_state
+
+等长请求下：
+M_state ≈ B (c_kv L + c_state)
+~~~
+
+c_kv 必须按实际 GQA/MLA/DSA 缓存格式计算，c_state 必须按实际并行切分和 dtype 计算。SWA 应使用有效窗口长度而非完整 L。Mamba-1 的状态形状也与 KDA/GDN 不同。
+
+| 改变压测变量 | Full KV 逻辑容量需求 | 最新 Recurrent State 需求 |
+| --- | --- | --- |
+| B 翻倍，L 不变 | ×2 | ×2 |
+| L 翻倍，B 不变 | ×2 | 不变 |
+| B、L 同时翻倍 | ×4 | ×2 |
+
+原因是 KV 是按 Token 追加的历史记录，而 Recurrent State 是不断更新的固定维度矩阵 S_t。SSM 描述状态如何更新，转移矩阵不是这里需要为每个请求长期缓存的历史状态。具体数学形式见[注意力机制综述](/blog/2026/11/19/attention-from-gqa-to-kimi-k31/)。
+
+若采用独立的 KV 与 State Pool，忽略其他限制，对等长请求可写出简化容量上限：
+
+~~~text
+B_max ≤ min(
+    floor(C_kv / (c_kv × L)),
+    floor(C_state / c_state),
+    scheduler_limit
+)
+~~~
+
+若在同一内存预算 C 下理想地联合分配，则近似有 B_max ≤ floor(C / (c_kv L + c_state))，实际仍受对齐、碎片、保留额度与并行布局约束。统一物理池不等于取消两种状态的语义差异。
+
+**长上下文主要挤压 KV Token Budget；短上下文高并发可能先耗尽 State Slot Budget。** P/D handoff 中，当前递推状态的逻辑传输量也不随 L 增长，但跨设备重分布、副本、排队及快照会改变实际 Wire Bytes 与关键路径。
+
+这里的 O(B) 说的是每请求最新持久化状态的逻辑容量，而不是 GPU 上所有已预分配的物理显存。Prefix Cache 检查点、Speculative Decoding 的临时状态、Short Conv、Chunk Prefill workspace 都需要单独统计。Prefill 处理更多 Token 仍然需要更多计算；不能从固定状态容量推导出 Prefill 耗时与上下文无关。
+
 Runtime 的状态向量需要包含：
 
 ~~~text
