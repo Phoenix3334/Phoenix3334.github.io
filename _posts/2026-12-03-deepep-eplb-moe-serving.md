@@ -43,6 +43,8 @@ y(x) = sum_{e in TopK(x)} g_e(x) * Expert_e(x)
 
 总参数量与每 Token 激活参数量不是同一概念。设每个 routed expert 有 S_e 个参数、专家总数为 E，Top-K 为 K，则每层 routed expert 总参数约 E×S_e，而每 Token 访问约 K×S_e 个专家参数（忽略重复利用、共享专家及实际权重访问方式）。因此 MoE 可以扩展模型容量而不让单 Token 理论计算量按 E 等比例增长，但全部专家权重仍需在集群中驻留。
 
+这里要区分 Activated Parameters 和 Activation Tensors：前者是参与计算的权重集合，后者是 Forward 过程中实际流动的中间数据。PP 传递 Stage 边界的 Hidden States；EP 则按 Token-expert 路由展开并聚合 Hidden States，专家内部还会产生 SwiGLU 的 Gate/Up 等中间张量。固定专家总数和模型结构时，降低 Top-K 不改变常驻权重或同结构 KV Cache 的逻辑容量，但可以减少专家临时张量及逻辑通信数据量。实际峰值显存仍取决于分块、融合、Padding、Rank 负载与预分配。完整 Shape 推导、显存生命周期和 SVG 见 [MoE Activation：从 Hidden States 到显存生命周期](/blog/2026/11/20/ffn-swiglu-deepseekmoe-megamoe/)。
+
 Expert Parallelism（EP）将不同专家分布在不同设备。假设有 384 个 Routed Experts，不考虑 Expert TP、共享专家和冗余，并均匀放置：
 
 | EP Size | 每 Rank 专家数 |
