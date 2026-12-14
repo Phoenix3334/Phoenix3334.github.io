@@ -160,6 +160,65 @@ assert moe(x).shape == x.shape
 这段代码表达 Router → Token-to-Expert Dispatch → Expert FFN → Combine 的**数学语义**；实际生产系统不会这样逐 Expert 循环 Python 和使用大量动态索引，而是使用 Packing、Grouped GEMM、All-to-All 及融合执行。这里的简化权重归一化和 Shared Expert 也**不是对 DeepSeek-V3 的精确复刻**。
 
 
+### 3.1 Activated Parameters、Hidden States 与 Activation Memory：三笔不同的账
+
+从 Runtime 的视角看，MoE 的稀疏性究竟节省了什么？如果只记住「总参数决定显存，激活参数决定计算」，容易漏掉 Forward 中间张量这部分动态内存。
+
+- **Weights**：模型参数；即使某个 Expert 未被当前 Token 选中，其权重通常也需要驻留在集群设备或相应存储层。
+- **Activated Parameters**：当前 Token 参与计算的参数集合，不是一个新分配的 Activation Tensor。
+- **Activations**：Forward 过程中产生的中间数据，包括层间 Hidden States、Router 的 scores/indices、专家输入输出、Gate/Up 以及 SwiGLU 中间结果。
+- **KV Cache / Recurrent State**：从历史 Forward 中保留、供后续推理 Step 使用的请求状态。在 Serving 内存建模里单独核算，不与临时 Activation 混为一谈。
+
+<p align="center">
+  <a href="/assets/posts/moe-activation-memory-lifecycle.svg" target="_blank" rel="noopener noreferrer">
+    <img src="/assets/posts/moe-activation-memory-lifecycle.svg" width="100%" alt="MoE 的 Hidden States、Top-K Dispatch、SwiGLU Activation、Combine 和显存生命周期">
+  </a>
+</p>
+
+*补充图 · 固定模型与本轮 Token 数，对比 Top-K 改变时的逻辑张量规模；比例并非实际峰值显存。*
+
+#### 从 Tensor Shape 推导，而不是只看参数量
+
+令 T 为本轮实际处理的 Token 数（未打包的等长 Batch 中 T = B×S），H 为模型 Hidden Size，F 为单个 Routed Expert 的 FFN 中间维度，E 为 Routed Expert 总数，K 为 Top-K。固定专家结构、数据类型和 T，不考虑共享专家、Padding、TP 切分与 LatentMoE：
+
+| 对象 | 逻辑 Shape / 规模 | K 减少时 |
+| --- | --- | --- |
+| Routed Expert 权重 | 每层约 3EHF 个 SwiGLU 参数 | 不变 |
+| 输入 / 输出 Hidden States | [T, H] | 不变 |
+| Router scores | [T, E] | 不变 |
+| 路由 ID / 权重 | [T, K] | 减少 |
+| 专家 Dispatch 输入 / Combine 前输出 | [TK, H] | 减少 |
+| 专家 Gate / Up / 乘积（每个完整张量） | [TK, F] | 减少 |
+| Routed Expert GEMM FLOPs | 约 6TKHF | 减少 |
+
+这里 TK 是全局逻辑 Token-expert 对数：各专家收到的 Token 数之和等于 TK（无丢弃）。不是每张 GPU 都分配 [TK, H]，也不是每个专家都收到 T 个 Token。采用 LatentMoE 时应替换为实际 routed 路径宽度；Shared Expert 的计算与激活开销另计。
+
+教学例子：T=4096、H=4096、F=2048、BF16（2 bytes）。Top-8 的逻辑 Dispatch 输入为 256 MiB，Top-2 为 64 MiB；单个完整物化的专家 FFN 中间张量从 128 MiB 降至 32 MiB。最终 Hidden States 都是 32 MiB。以上只计算逻辑字节数，不应直接相加当作峰值 HBM：通信去重、分块、融合、Padding、Rank 负载偏斜、生命周期重叠以及缓冲池预分配都会改变实际分配。
+
+#### PP / EP / TP：同类 Activation，不同的数据流
+
+| 并行策略 | 传递的内容 | 对应的系统问题 |
+| --- | --- | --- |
+| PP | Stage 边界的 Hidden States（某些实现还传 residual 或 metadata） | P2P、流水线、跨 Stream 生命周期 |
+| EP | 按专家路由后的 Token 表示及聚合前结果 | All-to-All、Rank 负载、Dispatch / Combine |
+| TP | 层内分片或部分和等中间张量 | AllReduce / AllGather / ReduceScatter |
+| P/D 分离 | 通常主要迁移 KV Cache / Recurrent State，以及必要 metadata | 跨实例的请求状态交接，不等同于 PP Activation |
+
+这也解释了为什么 Runtime 开发者可能在处理 Activation，却未直接使用这个术语。例如 [SGLang PP Stream 生命周期修复 #47614](https://github.com/sgl-project/sglang/pull/47614) 涉及异步张量的存活与 allocator 复用；PyTorch 的 [Tensor.record_stream](https://docs.pytorch.org/docs/stable/generated/torch.Tensor.record_stream.html) 用于告知 allocator 其他 Stream 对张量存储的使用，不负责建立跨 Stream 执行顺序。EP A2A 则更多关注中间数据的打包与传输，Grouped GEMM 关注这些数据在专家内部如何被计算。
+
+#### 为什么 Serving 压测时 Activation 不像 KV Cache 那么显眼？
+
+GPU 内存可以按不重复计数的预算拆成：权重、请求状态池、临时激活、其他运行时缓冲及分配器余量。CUDA Graph 内存池或通信 Buffer 可能已经包含某些激活存储，因此不能机械相加。
+
+- Training：需要保存反向传播所需的部分 Activation；Checkpointing / Rematerialization 可以用重计算换存储。
+- Prefill：本轮 Token 数可能很大；Chunked Prefill 限制单轮 Token 预算，从而控制峰值临时张量。
+- Decode：普通单 Token Decode 中 T 约等于实际活跃 Batch，而不是全部历史上下文长度；投机验证、多 Token 路径等例外需按实际 T 计。KV Cache / Recurrent State 则跨 Step 存活。
+- Kernel Fusion：可能避免部分中间张量完整写入 HBM，但寄存器、共享内存、溢出与融合后的 workspace 仍需评估。
+
+实际框架中，临时张量可能由缓存分配器复用，也可能在 CUDA Graph、通信池中提前预留；KV/State Pool 则常常在初始化时获得固定预算。这使得 Serving 容量分析更容易首先看到权重和请求状态，而忽略 Activation。应区分逻辑数据量、活跃张量占用、allocator reserved、设备总占用，并用相同模型、Shape、Dtype、并行配置及 warmup 条件比较峰值；不能仅凭 nvidia-smi 判断优化收益。
+
+**面试问题：MoE 激活专家少，会不会减少内存？** 在 E 不变、只降低 K 的假设下，权重驻留及相同 Attention 结构的 KV Cache 逻辑容量不直接变化；专家计算和逻辑中间数据量下降，动态 GPU 显存与通信压力可能减少，但真实分配取决于实现。若特指 CPU Host DRAM，常规 GPU-resident Serving 下通常无直接影响；Expert Offload、CPU Expert Computing 或 Host Buffer 等路径需要另行分析。改变已训练模型的 Top-K 可能改变模型输出质量，不能把这个对照直接当成无损部署优化。
+
 ## 4. DeepSeekMoE：细粒度解决知识杂糅，Shared Expert 解决公共知识冗余
 
 [DeepSeekMoE（ACL 2024）](https://aclanthology.org/2024.acl-long.70/)给出两项互补的架构设计，分别针对粗粒度 MoE 的 **Knowledge Hybridity**（一个大专家被迫混学太多无关模式）和 **Knowledge Redundancy**（多个 Expert 重复学共同功能）。
