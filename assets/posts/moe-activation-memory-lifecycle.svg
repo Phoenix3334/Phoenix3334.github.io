@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="t d">
+<title id="t">MoE Activation：从 Hidden States 到显存生命周期</title><desc id="d">Routed MoE tensor flow, PP and EP communication, and static versus transient memory.</desc>
+<defs><style>text{font-family:Inter,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif;fill:#263A45}.k{font-size:14px;font-weight:750;letter-spacing:1.4px;fill:#178173}.t{font-size:31px;font-weight:750}.h{font-size:20px;font-weight:700}.b{font-size:17px}.s{font-size:14px;fill:#61747E}.m{font-size:18px;font-weight:650}.line{stroke:#82949C;stroke-width:1.6;fill:none;marker-end:url(#a)}</style><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#82949C"/></marker></defs>
+<rect width="1200" height="760" fill="#FBFAF7"/>
+<text x="42" y="37" class="k">MODEL ARCHITECTURE / TENSOR / RUNTIME</text><text x="42" y="79" class="t">MoE Activation：从 Hidden States 到显存生命周期</text><text x="42" y="109" class="s">固定总专家数、模型宽度和本轮 Token 数；以下是普通 Routed SwiGLU 的逻辑 Shape，非实测。</text>
+<rect x="42" y="136" width="1116" height="286" rx="10" fill="#fff" stroke="#D9DEDB"/>
+<text x="64" y="170" class="h">01 / 单层 MoE：输入和输出宽度不变，专家路径按 Top-K 展开</text>
+<rect x="64" y="217" width="177" height="84" rx="7" fill="#EDF1FA" stroke="#C6D7EE"/><text x="152" y="247" class="b" text-anchor="middle">Hidden States</text><text x="152" y="275" class="m" text-anchor="middle">[T, H]</text>
+<path d="M241 259H276" class="line"/>
+<rect x="280" y="217" width="175" height="84" rx="7" fill="#E9F4F0" stroke="#BFDCD4"/><text x="367" y="246" class="b" text-anchor="middle">Router / Dispatch</text><text x="367" y="275" class="m" text-anchor="middle">[TK, H]</text>
+<path d="M455 259H490" class="line"/>
+<rect x="494" y="197" width="268" height="125" rx="7" fill="#F9EFE2" stroke="#E1C9A7"/><text x="628" y="224" class="b" text-anchor="middle">Routed Experts · SwiGLU</text><text x="628" y="250" class="s" text-anchor="middle">Gate / Up / SiLU × Up</text><text x="628" y="276" class="m" text-anchor="middle">[TK, F]</text><text x="628" y="300" class="s" text-anchor="middle">Down → [TK, H]</text>
+<path d="M762 259H797" class="line"/>
+<rect x="801" y="217" width="140" height="84" rx="7" fill="#E9F4F0" stroke="#BFDCD4"/><text x="871" y="247" class="b" text-anchor="middle">Combine</text><text x="871" y="275" class="s" text-anchor="middle">加权归并</text>
+<path d="M941 259H976" class="line"/>
+<rect x="980" y="217" width="156" height="84" rx="7" fill="#EDF1FA" stroke="#C6D7EE"/><text x="1058" y="247" class="b" text-anchor="middle">Hidden States</text><text x="1058" y="275" class="m" text-anchor="middle">[T, H]</text>
+<text x="64" y="354" class="b">PP：跨 Stage 传递层间 Hidden States；EP：跨 Rank 分发与聚合路由后的 Token。</text>
+<text x="64" y="384" class="s">TK 表示全局逻辑 Token-expert 对数；实际通信受本地路由、去重、Padding、量化及物理布局影响。</text>
+<rect x="42" y="442" width="546" height="252" rx="10" fill="#fff" stroke="#D9DEDB"/><text x="64" y="477" class="h">02 / Top-8 → Top-2：哪些量发生变化？</text>
+<text x="64" y="508" class="s">示意比例 · 蓝：Top-8，绿：Top-2</text>
+<text x="64" y="541" class="b">专家权重</text><rect x="265" y="524" width="250" height="10" rx="2" fill="#7595D2"/><rect x="265" y="537" width="250" height="10" rx="2" fill="#178173"/><text x="532" y="545" class="s">100%</text><text x="64" y="575" class="b">层间 Hidden</text><rect x="265" y="558" width="250" height="10" rx="2" fill="#7595D2"/><rect x="265" y="571" width="250" height="10" rx="2" fill="#178173"/><text x="532" y="579" class="s">100%</text><text x="64" y="609" class="b">专家中间数据</text><rect x="265" y="592" width="250" height="10" rx="2" fill="#7595D2"/><rect x="265" y="605" width="62.5" height="10" rx="2" fill="#178173"/><text x="532" y="613" class="s">25%</text><text x="64" y="643" class="b">逻辑 Dispatch 数据</text><rect x="265" y="626" width="250" height="10" rx="2" fill="#7595D2"/><rect x="265" y="639" width="62.5" height="10" rx="2" fill="#178173"/><text x="532" y="647" class="s">25%</text>
+<rect x="608" y="442" width="550" height="252" rx="10" fill="#fff" stroke="#D9DEDB"/><text x="630" y="477" class="h">03 / 显存不是只有 Weights 与 KV Cache</text>
+<rect x="630" y="494" width="506" height="36" rx="5" fill="#EDF1FA"/><text x="643" y="517" class="b">Weights</text><text x="1123" y="517" class="s" text-anchor="end">模型驻留期</text><rect x="630" y="538" width="506" height="36" rx="5" fill="#E9F4F0"/><text x="643" y="561" class="b">KV / Recurrent State</text><text x="1123" y="561" class="s" text-anchor="end">跨 Step 保留</text><rect x="630" y="582" width="506" height="36" rx="5" fill="#F9EFE2"/><text x="643" y="605" class="b">Activations</text><text x="1123" y="605" class="s" text-anchor="end">Forward / Stream 生命周期</text><rect x="630" y="626" width="506" height="36" rx="5" fill="#EEF0F1"/><text x="643" y="649" class="b">Runtime buffers</text><text x="1123" y="649" class="s" text-anchor="end">通信、Workspace、Graph 内存池</text>
+<text x="42" y="730" class="b">稀疏激活减少逻辑计算与部分动态数据；预分配、融合及复用决定实际峰值显存。</text>
+</svg>
