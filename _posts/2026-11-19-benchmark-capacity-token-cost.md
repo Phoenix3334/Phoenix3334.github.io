@@ -123,6 +123,8 @@ ITL（Inter-Token Latency）观察相邻输出事件间的停顿，TPOT 则是�
 
 实际运行时请求的 KV 随上下文增长，Prefix Cache 会产生共享，PagedAttention 还有块粒度约束。MLA、滑动窗口、稀疏注意力、DCP、量化、混合状态池和投机解码都可能改变这个关系，所以部署时更应该看实际分配的 KV/State Pool 和各 rank 的可用容量，而不是把模型最大上下文长度当作每条请求始终占用的空间。
 
+另一个容易被容量压测忽略的量是 **Activation Memory**：权重长期驻留，KV / Recurrent State 跨推理 Step 存活，而临时 Hidden States 与专家 FFN 中间张量通常随本轮 Forward 创建和复用。等长无分块 Prefill 的 T≈B×S，普通单 Token Decode 的 T≈B；实际应按 Scheduler 本轮打包的 Token 数计算。Chunked Prefill、MoE Top-K、通信 Buffer 和 CUDA Graph 预分配都可能改变运行时显存预算。逻辑张量字节下降不等于设备占用下降，更不意味着已分配的 KV Pool 会自动扩大。详见 [FFN / MoE 的 Activation 与显存分析](/blog/2026/11/20/ffn-swiglu-deepseekmoe-megamoe/)。
+
 然后看 Decode 的延迟边界。为了理解趋势，假定是单设备、固定上下文、无投机解码、权重和 KV 读取主导耗时，且一个 step 给每个活跃请求生成一个 Token：
 
 ~~~text
