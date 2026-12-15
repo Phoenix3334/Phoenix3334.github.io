@@ -10,6 +10,47 @@ tags: [MoE, DeepEP, EPLB, LLM-Inference, Distributed-Training]
 permalink: /blog/2026/12/03/deepep-eplb-moe-serving/
 ---
 
+<!-- infra-review-start -->
+<details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 5 个问题（点击展开）</summary>
+<div style="padding-top:8px">
+<p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>专家并行与通信</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · EP Dispatch / Combine 传的是什么？与 P/D 传输的 KV 一样吗？</strong></summary>
+<p><strong>参考回答：</strong>EP 按路由把本层 token hidden states 送往物理专家，并将专家计算结果汇聚回原 token；P/D 传的是跨阶段继续生成所需的请求历史状态。二者的粒度、生命周期和通信模式不同。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/moe-serving-overview.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/moe-serving-overview.svg" width="100%" alt="复习示意图：moe-serving-overview" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · DeepEP Normal 与 Low-Latency 路径怎么理解？</strong></summary>
+<p><strong>参考回答：</strong>Normal 偏大批量吞吐与通信效率，Low-Latency 偏小批量、低时延的执行；实际由 backend、拓扑、shape 和调度决定，并非所有 P 必然 Normal、D 必然 Low-Latency。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/deepep-normal-low-latency.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/deepep-normal-low-latency.svg" width="100%" alt="复习示意图：deepep-normal-low-latency" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · EPLB placement、replica、dispatch 是什么关系？</strong></summary>
+<p><strong>参考回答：</strong>Placement 决定专家驻留位置；replica 用相同权重的物理副本分摊热点；dispatch 选择可用副本。Frozen/online、static/dynamic、冗余数是独立实验轴，r0 也可以重排均衡。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/eplb-placement-replication.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/eplb-placement-replication.svg" width="100%" alt="复习示意图：eplb-placement-replication" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>真实实验</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>04 · 为什么 rank CV 下降不一定意味着端到端更快？</strong></summary>
+<p><strong>参考回答：</strong>CV 只是负载分布指标，实际还受 padding、M-block、慢 rank、A2A、GEMM 和重排权重影响。V4.1-Flash 真实 64K/C32 的 frozen r0 相对基线约 +0.95%；在线重排成本可能反超收益，不能外推到所有 EP。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/eplb-v41-metric-chain.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/eplb-v41-metric-chain.svg" width="100%" alt="复习示意图：eplb-v41-metric-chain" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>05 · DeepEP、EPLB、MegaMoE 各优化哪一层？</strong></summary>
+<p><strong>参考回答：</strong>DeepEP 优化专家通信，EPLB 优化逻辑专家到物理实例的布局，MegaMoE 优化 dispatch、GEMM、activation、combine 的协同执行。按关键路径与实际 SLO 选择，而不是全部开启。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/moe-megamoe-fusion.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/moe-megamoe-fusion.svg" width="100%" alt="复习示意图：moe-megamoe-fusion" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+</div>
+</details>
+</div>
+</details>
+<!-- infra-review-end -->
+
+
 <div class="focus-lead">
   <p>从模型结构、训练并行到专家通信与 Serving，本文重点解释 <strong>DeepEP 的 P/D 路径、EPLB 的专家布局，以及为什么负载均衡不等于端到端加速。</strong></p>
 </div>
