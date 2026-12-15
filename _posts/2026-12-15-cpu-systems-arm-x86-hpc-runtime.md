@@ -11,7 +11,7 @@ permalink: /blog/2026/12/15/cpu-systems-arm-x86-hpc-runtime/
 ---
 
 <!-- infra-review-start -->
-<details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px"><summary style="cursor:pointer;font-weight:700">CPU Systems 面试速查 · 10 个问题（点击展开）</summary><p>先口述，再展开参考答案。各题默认收起。</p>
+<details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px"><summary style="cursor:pointer;font-weight:700">CPU Systems 面试速查 · 16 个问题（点击展开）</summary><p>先口述，再展开参考答案。各题默认收起。</p>
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · Arm 与 x86 是性能分类吗？</strong></summary><p><strong>参考回答：</strong>不是，首先是 ISA；比较具体微架构、SIMD、频率、内存、编译器和库。</p></details>
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · CPU 跑算子慢在哪里？</strong></summary><p><strong>参考回答：</strong>区分 frontend/branch、执行端口/依赖、cache/TLB/DRAM、线程同步、NUMA 与通信。使用 roofline 和计数器定位。</p></details>
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · HPL、HPCG、FFT 的区别？</strong></summary><p><strong>参考回答：</strong>HPL 是稠密线性求解 benchmark；HPCG 是稀疏迭代求解 benchmark；FFT 是算法，FFTW 是库。</p></details>
@@ -22,12 +22,18 @@ permalink: /blog/2026/12/15/cpu-systems-arm-x86-hpc-runtime/
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>08 · 怎么判断 CPU bound？</strong></summary><p><strong>参考回答：</strong>固定 workload，联合 per-thread CPU、perf、nsys、送达率及队列观测，做单变量 A/B；低 GPU 利用率本身不足以证明 CPU bound。</p></details>
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>09 · 什么时候值得 GPU 卸载？</strong></summary><p><strong>参考回答：</strong>比较端到端传输、转换、kernel、同步和排队成本；批量大、并行度高、驻留设备时可能获益。</p></details>
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>10 · NUMA 绑核就够了吗？</strong></summary><p><strong>参考回答：</strong>不够；同时检查内存页分布、PCIe/NIC 亲和性、IRQ、线程与容器配额。</p></details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>11 · CPU 的 L1/L2/L3 与 HiCache 是一回事吗？</strong></summary><p><strong>参考回答：</strong>不是。前者是片上硬件 Cache，按 cache line 管理；HiCache 是软件管理的 HBM、Host DRAM 和存储层，按 KV page/block 管理。</p></details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>12 · 为什么大页能减少 TLB Miss？</strong></summary><p><strong>参考回答：</strong>一个映射覆盖更大的虚拟地址范围；但 TLB entry 数目、页尺寸与访问模式均影响实际收益。</p></details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>13 · FFT 为什么可能关闭 THP？</strong></summary><p><strong>参考回答：</strong>为了隔离自动大页分配、内存整理及后台合并引入的抖动；FFT 并非普遍需要禁用 THP，需区分 plan、first touch 和稳态执行。</p></details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>14 · Pinned Memory、HugeTLB、KV Page 有什么区别？</strong></summary><p><strong>参考回答：</strong>Pinned 约束主机物理页迁移/换出以支持 DMA；HugeTLB 是显式大页机制；KV Page 是模型运行时的 token 块管理单位。</p></details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>15 · Page Cache、Swap、KV Offload 有什么区别？</strong></summary><p><strong>参考回答：</strong>Page Cache 缓存文件内容；Swap 是内核回收匿名页的一种机制；KV Offload 是运行时主动迁移或复用 KV 数据。</p></details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>16 · CPU 频率、C-state 和 IRQ 为什么影响 p99？</strong></summary><p><strong>参考回答：</strong>频率变化、深度空闲态唤醒及关键线程被中断或抢占可能延长调度路径；结合功耗和真实负载 A/B，不能盲目全关。</p></details>
 </details>
 <!-- infra-review-end -->
 
 <div class="focus-lead"><p>CPU 不只是 GPU 的控制端。它也是独立的数值计算后端、数据处理引擎和分布式运行时。<strong>CPU 性能优化的核心是判断关键路径究竟卡在指令执行、访存、线程调度、同步，还是设备与网络的数据供给。</strong></p></div>
 
-<nav class="focus-jumps" aria-label="快速跳转"><a href="#architecture">体系结构</a><a href="#isa">Arm / x86</a><a href="#kernels">CPU 算子</a><a href="#hpc">HPC</a><a href="#inference">CPU 推理</a><a href="#host">LLM Host</a><a href="#offload">异构卸载</a><a href="#profiling">定位瓶颈</a><a href="#practice">复习实验</a></nav>
+<nav class="focus-jumps" aria-label="快速跳转"><a href="#architecture">体系结构</a><a href="#memory-hierarchy">存储与 Offload</a><a href="#isa">Arm / x86</a><a href="#kernels">CPU 算子</a><a href="#hpc">HPC</a><a href="#inference">CPU 推理</a><a href="#host">LLM Host</a><a href="#offload">异构卸载</a><a href="#profiling">定位瓶颈</a><a href="#linux-tuning">Linux 调优</a><a href="#practice">复习实验</a></nav>
 
 本文是 [从 H200、B300 到昇腾 910B、鲲鹏 920：计算与数据搬运如何协同？](/blog/2026/11/20/gpu-npu-cpu-inference-systems/) 与 [AI 异构计算全景](/blog/2026/12/06/heterogeneous-inference-efficiency/) 的 CPU 专题补充。Copy Engine、TMA、MTE、异构互连与设备协同的详细原理见原文；这里主要讨论 CPU 自身及其形成的端到端瓶颈。架构图是逻辑示意，公式和示例数值不是生产实测，具体配置以硬件和框架版本为准。
 
@@ -63,6 +69,39 @@ CPU time = Instruction count × CPI / Clock frequency。降低指令数、提高
 寄存器、L1/L2/LLC、DRAM 的容量与延迟各异。CPU 通常以 cache line 获取内存，连续访问有利于硬件预取；随机指针追踪即使带宽未满也可能受访存延迟限制。TLB 缓存地址翻译；Huge Pages 可降低部分 TLB 压力，但不一定适合所有负载。
 
 False sharing 指不同线程写同一 cache line 的不同变量仍会触发 coherence 争用。NUMA 表示不同核心访问不同物理内存区域的成本不同；线程绑核不能保证内存页也在本地。SMT 共享物理核心资源，不等于新增完整核心。
+
+### 1.3 存储层次：从 SRAM、DRAM 到 SSD
+{: #memory-hierarchy}
+
+<figure class="technical-figure"><a href="/assets/posts/cpu-systems-memory-tiers.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/cpu-systems-memory-tiers.svg" width="100%" alt="CPU 与 GPU 硬件 Cache 和 SGLang HiCache 层级对比" loading="lazy" decoding="async"></a><figcaption>图 · 三套存储层次，不能将 HiCache L1/L2/L3 当作 CPU 片上 Cache · <a href="/assets/posts/cpu-systems-memory-tiers.svg">查看高清 SVG</a></figcaption></figure>
+
+| 层级 | 介质与典型作用 | 管理方式 |
+| --- | --- | --- |
+| Register | 指令直接访问的操作数 | ISA / 编译器 |
+| CPU L1/L2/LLC | 通常为 SRAM；缓存指令与数据 | 硬件 cache line、替换、coherence |
+| Host DRAM | DDR/LPDDR 等；程序主存 | Linux 虚拟内存、NUMA、allocator |
+| GPU HBM | 高带宽 DRAM；设备内存 | GPU runtime、device allocator |
+| SSD / 远端存储 | 大容量、持久化能力依后端 | 文件系统、I/O、应用缓存 |
+
+SRAM 不需要像 DRAM 那样周期刷新，常用于小容量高速缓存；DRAM 密度高，DDR 与 HBM 都属于 DRAM 体系。CPU L3 是否存在、是否共享、Cache 是否 inclusive，以及延迟和容量都依微架构。CPU 的 Load/Store 通常由硬件缓存供数；NVMe SSD 则不是 CPU Cache miss 自动逐级读取的下一层，涉及 OS/I/O 路径。
+
+GEMM 的 blocking、packing 与寄存器 microkernel 是在已有硬件层次上组织数据，提高复用；FFT 的 stride、transpose 和稀疏 SpMV 的间接访存也会影响 cache line 利用率。典型服务器 cache line 常为 64 B，但以具体平台为准。
+
+### 1.4 HiCache L1/L2/L3 是软件存储层
+
+[SGLang HiCache 官方设计](https://docs.sglang.io/docs/advanced_features/hicache_design) 将实例内 HBM 作为 L1、主机 DRAM 作为 L2，配置的存储后端作为 L3。L3 是否跨实例共享由 backend 配置决定，并非必然是本地 SSD。HiRadixTree 管理前缀匹配与数据位置；命中数据需按实际执行路径装载供 GPU 计算。L3 预取、L2 回载与重新 prefill 可在时间和资源上形成权衡。
+
+| 机制 | 对象与管理者 | 是否意味着迁移计算 |
+| --- | --- | --- |
+| CPU Cache | cache line / 硬件 | 否 |
+| Linux Page | 虚拟地址映射 / MMU、内核 | 否 |
+| KV Cache Page | token block / 推理 runtime | 否 |
+| KV Offload | KV 数据 / runtime | 通常否 |
+| Compute Offload | 算子 / 异构执行引擎 | 是 |
+
+读取 KV 的简化成本可写作 T_load = T_lookup + T_queue + bytes / effective_BW + T_sync；与重新 prefill 的增量成本比较，而非只看 SSD 或 PCIe 理论带宽。预取可能隐藏部分开销，缓存容量收益也可能独立于单次延迟收益。Weight offload 则需区分权重存放位置和实际计算设备。
+
+传统存储读取到 GPU 往往经过 Host staging；兼容平台可用 [GPUDirect Storage](https://docs.nvidia.com/gpudirect-storage/overview-guide/index.html) 减少中间 host buffer 数据复制，但仍可能需要 CPU 发起 I/O、管理元数据或采用 fallback，不能据此假定 SGLang 任意 L3 backend 都会绕过 DRAM。
 
 ## 2. Arm 与 x86：鲲鹏和服务器 CPU 如何对比
 {: #isa}
@@ -287,6 +326,86 @@ numactl --cpunodebind=0 --membind=0 ./benchmark
 
 绑核会减少调度灵活性，严格 membind 可能导致本地内存不足；用结果决定是否采用，而不是默认所有进程绑在同一个 NUMA node。
 
+## 8A. Linux Memory Management 与 HPC 系统调优
+{: #linux-tuning}
+
+本节用于串联鲲鹏 HPC 与 GPU Host 性能分析。延伸阅读：[AI Systems Performance Engineering 第三章：GPU 环境下的 OS、Docker 与 Kubernetes 调优](https://se7en.mintlify.app/books/ai-systems-performance-engineering/chapters/ch03)，尤其是 CPU 与操作系统调优部分。以下以 Linux 官方机制和可复现实验为主，并非照抄该读书笔记。
+
+### 8A.1 TLB、Page Table 与 Huge Page
+
+<figure class="technical-figure"><a href="/assets/posts/cpu-systems-thp-tlb.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/cpu-systems-thp-tlb.svg" width="100%" alt="TLB 地址转换、普通页与大页，以及 THP 的内存整理开销" loading="lazy" decoding="async"></a><figcaption>图 · 大页扩大地址翻译覆盖范围，但自动分配可能引入抖动 · <a href="/assets/posts/cpu-systems-thp-tlb.svg">查看高清 SVG</a></figcaption></figure>
+
+CPU 使用虚拟地址，MMU 负责地址转换，TLB 缓存页表映射。TLB miss 可能触发硬件页表遍历；若映射不存在或权限不匹配，才可能发生 page fault。TLB miss、cache miss 与 page fault 是不同事件。
+
+例如 1 GiB 数据使用 4 KiB 页，需要 262,144 页；若以 2 MiB 页映射，需要 512 页。覆盖相同容量的页数减少 512 倍，但 TLB 的大页和小页项数量可能不同，不能推断 miss 率同比减少。Arm64 Linux 基础页可依内核配置为 4/16/64 KiB 等，实际大页粒度也随平台变化，鲲鹏上先查系统而不是照搬 x86 数值。
+
+| 机制 | 作用 | 注意点 |
+| --- | --- | --- |
+| 普通页 | 常规虚拟内存映射 | 大工作集可能增加 TLB 压力 |
+| THP | 自动或按建议使用大页 | 分配、合并、整理可能影响延迟 |
+| HugeTLB | 显式大页池及映射 | 容量需规划，使用方式不同于 THP |
+| Pinned Memory | 锁页或注册主机 buffer 供设备 DMA | 不等于大页；过多会挤压可回收内存 |
+
+### 8A.2 为什么 FFT/HPC 压测可能关闭 THP？
+
+FFT 的 butterfly 与多维转置存在跨 stride 访问，大数组可能从更高 TLB reach 中受益；但自动大页策略可能改变首次访问成本，内存紧张或碎片化时也可能产生整理、后台合并和清零等开销。多个 MPI rank 在同步点等待较慢的 rank，使偶发抖动放大。
+
+关闭 THP 因而是合理的**对照实验**，不是 FFT 算法的硬性要求。过去竞赛题中可能要求关闭 THP，但没有核实具体 FFT 原题；不能将推测写成通用结论。对于长时间稳定复用的大数组，预先初始化并合理使用大页也可能获得收益。
+
+先记录原配置，只读检查：
+
+~~~bash
+getconf PAGE_SIZE
+cat /sys/kernel/mm/transparent_hugepage/enabled
+cat /sys/kernel/mm/transparent_hugepage/defrag
+cat /sys/kernel/mm/transparent_hugepage/hpage_pmd_size
+grep -i huge /proc/meminfo
+grep -E 'thp_|compact_' /proc/vmstat
+grep -E 'AnonHugePages|KernelPageSize|MMUPageSize' /proc/PID/smaps
+~~~
+
+在独占、授权测试节点上，传统的 THP 禁用对照命令如下（需要管理员权限，影响系统其他任务；记录原值，实验后恢复）：
+
+~~~bash
+echo never | sudo tee /sys/kernel/mm/transparent_hugepage/enabled
+echo never | sudo tee /sys/kernel/mm/transparent_hugepage/defrag
+~~~
+
+现代 Linux 还可能支持 per-size THP controls 与 mTHP；顶层 never 不一定覆盖单独启用的所有尺寸或显式 MADV_COLLAPSE，已有映射也不必立刻消失。应核查当前内核、启动新进程并检查实际映射。always、madvise、never 是策略；defrag 是另一个控制维度。详见 [Linux Transparent Hugepage Support](https://docs.kernel.org/admin-guide/mm/transhuge.html) 与 [HugeTLB Pages](https://docs.kernel.org/admin-guide/mm/hugetlbpage.html)。
+
+推荐 FFT A/B：固定矩阵大小、FFT plan/wisdom、MPI/线程布局、NUMA、库版本；独立记录初始化/first touch、planning、稳态执行。比较 THP 策略与显式大页（应用支持时），同时记录实际大页使用量、page fault、TLB 事件、compaction 增量、p50/p95 和最慢 rank；验证结果误差。没有实测前不承诺某种策略更快。
+
+### 8A.3 NUMA、Pinned Memory、Swap 与 Page Cache
+
+NUMA first-touch：很多匿名内存页在首次写入时才分配物理内存，通常倾向执行该访问的 NUMA 节点（实际受内存策略、迁移及可用容量影响）。主线程串行初始化全量数组，可能破坏后续并行线程的局部性；可测试并行初始化和 rank/thread/memory affinity。
+
+Pinned host buffer 常用于异步 H2D/D2H，减少 pageable buffer staging 的需要；锁页与大页是不同机制。不要无上限地 pin DRAM，注册、释放与 NUMA 放置都可能成为成本。
+
+Swap 是 OS 内存回收路径，不等于应用主动 KV Offload。File Page Cache 用 DRAM 缓存文件内容；冷读和热读的 benchmark 应分别报告，不能把热文件缓存当 SSD 吞吐。不要在共享节点随意关闭 swap 或 drop_caches：这会影响其他进程且可能造成内存压力、OOM 或 I/O 抖动。透明大页、文件缓存、GPU allocator 碎片与 KV block 碎片也应分别诊断。
+
+### 8A.4 CPU Governor、C-states、IRQ 与分配器
+
+| 优化项 | 可能瓶颈 | 如何验证 |
+| --- | --- | --- |
+| CPU frequency governor / P-state | 频率波动、持续负载功耗限制 | 检查实际频率、温度、功耗；对照运行时间 |
+| C-states | 空闲态退出延迟 | 对照 p99、功耗，不默认禁用所有状态 |
+| CPU/IRQ affinity | GPU/NIC 中断或通信线程干扰关键任务 | 检查 /proc/interrupts、CPU 拓扑与线程调度 |
+| CPU Isolation / cpuset | 抢占、线程迁移、容器 CPU quota | 观察 context switches、migration、throttling |
+| malloc / allocator | 锁争用、arena、碎片、RSS 增长 | 火焰图、分配统计、生命周期 A/B |
+| I/O / Page Cache | 输入等待、冷热读差异 | iostat、major fault、实际读写带宽 |
+
+~~~bash
+# 只读观察；具体文件取决于驱动与硬件
+cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+cat /proc/interrupts
+vmstat 1
+pidstat -r -w -t 1
+iostat -xz 1
+perf list | grep -i tlb
+~~~
+
+性能 governor、IRQ 布置、C-state 限制和 allocator 替换都依工作负载与部署环境。CPU/GPU/NIC 的局部性、线程可用核心、延迟和整机功耗应综合评估。HPC 关注最慢 rank 与通信同步；Serving 则还需看 TTFT/TPOT、队列与端到端 Goodput。
+
 ## 9. 复习与可复现实验路线
 {: #practice}
 
@@ -296,6 +415,7 @@ numactl --cpunodebind=0 --membind=0 ./benchmark
 | GEMM BLAS / naive | shape、精度、线程 | FLOP/s、packing 开销、误差 |
 | STREAM / HPCG | NUMA、rank、线程、规模 | 带宽、扩展效率、残差 |
 | FFTW | plan、stride、线程 | 执行时间、通信时间 |
+| THP / HugeTLB | 页策略、first touch、NUMA、固定 FFT plan | TLB、fault、compaction、p95、最慢 rank |
 | Tokenizer | 文本、worker、线程池、输入长度 | tokens/s、p95、CPU core utilization |
 | Serving | Python/Rust client、预编码、Graph、Overlap | offered/achieved rate、TTFT、TPOT、Goodput |
 | CPU/GPU ETL | batch、驻留、传输、输出一致性 | GB/s、p99、成本/TB |
@@ -305,6 +425,9 @@ numactl --cpunodebind=0 --membind=0 ./benchmark
 回看鲲鹏 HPC 和 SGLang Runtime，其共同主线并不是“用过不同芯片”，而是：**理解硬件执行模型 → 识别计算/访存/调度/通信瓶颈 → 选择合适优化 → 用可复现的端到端证据验证。** CPU 可以是计算主体，也可以是数据供给与控制主体。真正的异构系统研发需要两侧都看得懂。
 
 ## 参考资料与关联文章
+
+- [AI Infra 学习社区：第三章 OS、Docker 与 Kubernetes 调优](https://se7en.mintlify.app/books/ai-systems-performance-engineering/chapters/ch03)、[第二章 AI 系统硬件概览](https://se7en.mintlify.app/books/ai-systems-performance-engineering/chapters/ch02)
+- [Linux THP](https://docs.kernel.org/admin-guide/mm/transhuge.html)、[HugeTLB](https://docs.kernel.org/admin-guide/mm/hugetlbpage.html)、[SGLang HiCache](https://docs.sglang.io/docs/advanced_features/hicache_design)、[GPUDirect Storage](https://docs.nvidia.com/gpudirect-storage/overview-guide/index.html)
 
 - [Arm Neon](https://www.arm.com/technologies/neon)、[Arm SVE 入门](https://support.arm.com/documentation/102476/0101/Introducing-SVE?lang=en)、[Arm SME 学习资料](https://learn.arm.com/insights/sme/)
 - [Intel 64 / IA-32 Optimization Reference Manual](https://www.intel.com/content/www/us/en/developer/articles/technical/intel64-and-ia32-architectures-optimization.html)
