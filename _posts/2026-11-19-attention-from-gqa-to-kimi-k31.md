@@ -7,6 +7,101 @@ summary: "从 MHA、MLA、DSA、KDA 到 FlashAttention、FlashMLA、FlashKDA，�
 tags: [Attention, FlashAttention, FlashMLA, FlashKDA, GQA, MLA, DSA, KDA, Kimi-K3, GPU-Kernels, Inference-Systems]
 ---
 
+<!-- attention-review-start -->
+<details id="attention-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 14 个问题 / 专题（点击展开）</summary>
+<div style="padding-top:8px">
+<p style="font-size:.9em">复习顺序：架构与 Tensor Shape → Kernel 数据流 → 性能与数值验证 → Runtime 与压测。每组、每题均默认收起；可先尝试口述，再展开答案。原文章与末尾详细问答保持不变。</p>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>01 / 算子与模型结构 · PR、RoPE、wo_a、FP8、精度验收</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary><strong>01 · 介绍你做的 Inverse RoPE + FP8 Fusion PR。</strong></summary>
+<p><strong>主回答：</strong>我做的是 SGLang #43786，优化 DeepSeek-V4 Attention output 到 wo_a FP8 DeepGEMM 的前处理。V4 的 Shared KV 同时作为 Key 和 Value，512 维中最后 64 维带 RoPE，因此 Attention 输出需要按当前 Query 的位置做逆旋转，把绝对位置旋转变成相对旋转。下游 wo_a 需要 FP8 Activation，所以我把 inverse RoPE 融进 group-wise FP8 quantization，消除中间 BF16 尾部数据的全局内存往返和一次 kernel launch。融合时保留 BF16 rounding boundary、UE8M0 packed scale 与原有 PDL/Graph 契约。历史 B300 60k Prefill 对照 Input TPS 提升约 1.61%，最终上游 B200 kernel CI 7/7 通过；这两组证据属于不同版本。</p>
+<p><strong>追问：</strong>是否融合了 FlashMLA 或 GEMM？没有，主 Attention 和 wo_a GEMM 仍是独立计算，PR 只融合它们之间的前处理。</p>
+<p><strong>追问：wo_a / wo_b 的 Shape？</strong> wo_a 是原生分组低秩输出投影的第一阶段。V4-Pro 全局 128 个 512 维 Head 分成 16 组，每组 4096→1024，拼接为 16384 维后由 wo_b 投影到 7168。wo_a 是分组 GEMM，wo_b 融合组间信息。相对假设的 Dense W_O，这一结构的参数量与理论投影 FLOPs 约减少 60.7%；这是模型架构收益，不是我做的 inverse RoPE + FP8 fusion 的收益。我的 PR 仅减少 wo_a 前处理中的中间全局读写与一次 launch。实际单卡 Shape 以 Attention 并行布局为准。</p><figure style="margin:12px 0"><a href="/assets/posts/dsv4-inverse-rope-fp8-fusion.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/dsv4-inverse-rope-fp8-fusion.svg" width="100%" alt="算子融合前后：Inverse RoPE → FP8 Quant → DeepGEMM" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">算子融合前后：Inverse RoPE → FP8 Quant → DeepGEMM · 点击查看原图</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary><strong>02 · 为什么必须做 Inverse RoPE？普通 RoPE 和它有什么关系？</strong></summary>
+<p><strong>主回答：</strong>普通 Q/K RoPE 通过两侧旋转的内积表达相对位置，V 通常保持不旋转。DeepSeek-V4 共享 K=V，位置旋转也进入 Value 的加权和，因此在输出尾部乘 R(−m)，将各历史位置的 R(n) 转为 R(n−m)，再执行输出投影。它不是完全消除位置信息，也不是普通 Transformer 都有的操作。</p>
+<p><strong>追问：</strong>为什么不能说 V4 等价于 V3？V3 风格 MLA 的独立位置 Key 不参与 Value 加权；V4 的 shared KV 将两者统一，位置分量的输出语义不同。</p><figure style="margin:12px 0"><a href="/assets/posts/dsv4-shared-kv-inverse-rope.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/dsv4-shared-kv-inverse-rope.svg" width="100%" alt="V3 Decoupled RoPE 与 V4 Shared K=V" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">V3 Decoupled RoPE 与 V4 Shared K=V · 点击查看原图</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary><strong>专题 · wo_a / wo_b：它们是什么？矩阵 Shape 和 FLOPs 怎么算？</strong></summary>
+<p><strong>30 秒回答：</strong>DeepSeek-V4 的 wo_a 与 wo_b 是原生 Grouped Low-rank Output Projection，不是 LoRA Adapter。V4-Pro 全局 128 个 512 维 Head 分成 16 组；每组由 wo_a 从 4096 投影到 1024，再拼成 16384，由 wo_b 投影回 7168 Hidden Size。第一阶段组内混合，第二阶段跨组混合。#43786 只优化 wo_a 输入的逆旋转和 FP8 量化，不改变两个 GEMM。</p>
+<pre><code>[T,128,512] → [T,16,4096]
+  → wo_a [16,1024,4096] → [T,16,1024]
+  → flatten [T,16384]
+  → wo_b [7168,16384] → [T,7168]</code></pre>
+<p><strong>计算账：</strong>假设 Dense W_O 为 65536×7168，约 469.76M 参数；wo_a 67.11M + wo_b 117.44M = 184.55M，理论投影参数和乘加 FLOPs 减少约 60.7%。这是架构层对照，不是 Fusion PR 的实测速度。实际单卡形状取决于 Attention 并行布局。</p>
+<p><strong>记忆点：</strong>Output Projection Group（8 个 Head）≠ FP8 Quant Group（128 个元素）≠ GQA KV 共享组。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/dsv4-grouped-output-projection.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/dsv4-grouped-output-projection.svg" width="100%" alt="wo_a / wo_b 的完整形状与参数量" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">wo_a / wo_b 的完整形状与参数量 · 点击查看原图</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary><strong>专题 · FP8 Activation Quant：为什么要保留 BF16 cast 与 UE8M0 Scale？</strong></summary>
+<p><strong>30 秒回答：</strong>wo_a 的 FP8 DeepGEMM 路径需要 E4M3 Activation 与匹配的 scale。每 128 元素做 absmax reduction，按 UE8M0 编码 scale，再执行 FP8 cast；每 512 维 Head 有四个量化组，仅最后 64 维执行 inverse RoPE。融合后先在寄存器内保留原 BF16 rounding，再计算 absmax，否则 scale 和 FP8 code 可能变化。</p>
+<pre><code>原路径：FP32 rotate → BF16 store/load → absmax → scale → FP8
+融合后：FP32 rotate → BF16 cast       → absmax → scale → FP8</code></pre>
+<p><strong>面试追问：</strong>为什么不是 KV Cache 量化？因为输入是 Attention output activation，而非历史 KV；为什么不是 GEMM fusion？因为 wo_a 仍是独立 DeepGEMM。全局内存逻辑读写减少约 256 × T × H_local 字节（忽略缓存等因素），实际 HBM 流量以 profiling 为准。</p>
+<p><strong>验收：</strong>FP8 bytes、packed int32 scale、stride 和 Graph replay；最终 B200 Kernel CI 7/7。历史 B300 Prefill +1.61% 来自重构前 backport，并非最终版本重新实测。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/dsv4-fp8-quant-rounding.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/dsv4-fp8-quant-rounding.svg" width="100%" alt="FP8 分组、Scale 和 BF16 舍入边界" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">FP8 分组、Scale 和 BF16 舍入边界 · 点击查看原图</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary><strong>03 · 怎样保证融合算子的精度与性能？</strong></summary>
+<p><strong>主回答：</strong>在现成评测基础设施上固定参考实现、dtype、shape、layout、硬件与 baseline SHA；先跑数值和布局检查，再跑 kernel latency 与真实 Serving A/B。我的 PR 检查 FP8 bytes、packed scales、stride 以及 Graph replay，保留 BF16 rounding。工程上由 Git 管理候选，CI 运行回归，Markdown 记录配置和实验，只有通过约定门禁的候选才进入 Review。</p>
+<p><strong>追问：</strong>为什么不能只看端到端吞吐？局部算子可能不在关键路径；还需检查波动、shape 覆盖、数值、Graph 与是否改变真实 workload。反之 kernel 更快也不能自动证明 E2E 更快。</p></details>
+
+<details class="hybrid-question"><summary><strong>04 · MHA、MQA、GQA、MLA、DSA、CSA、HCA、KDA 分别优化什么？</strong></summary>
+<p><strong>主回答：</strong>MHA/MQA/GQA 改变 KV Head 的共享数量；MLA 改变每 Token 的特征表示；DSA 用 Indexer 选择读取的历史；CSA 先做序列压缩再稀疏选取，HCA 做更高比例压缩后稠密访问；KDA 用固定形状的 Recurrent State 更新历史。这些维度可以组合。DSA 的主 Attention 读取 Top-K 不代表整个 Indexer 或常驻 KV 都是 O(1)；CSA/HCA 在固定压缩率下仍有随长度增长的压缩历史。</p>
+<p><strong>追问：</strong>FlashAttention、FlashMLA、FlashKDA 属于哪个层次？它们是模型机制的硬件 Kernel 实现，不是同一层的模型架构变体。</p><figure style="margin:12px 0"><a href="/assets/posts/transformer-attention-variants.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/transformer-attention-variants.svg" width="100%" alt="Attention 结构对照" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">Attention 结构对照 · 点击查看原图</figcaption></figure>
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>02 / State、并行与显存 · MoE、DP-A、DCP、Prefix Cache</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary><strong>05 · MoE 激活的专家更少，是否减少内存或显存？</strong></summary>
+<p><strong>主回答：</strong>先区分 CPU DRAM 和 GPU HBM，再区分 Activated Parameters 与 Activation。固定专家总数、EP/TP 和权重驻留策略，仅改变 Router Top-K，常驻专家权重与固定模型的 KV Cache 不直接减少，但 FFN 中间 Activation、专家计算量、逻辑 dispatch/combine 数据量通常会减少。实际峰值还受预分配、融合、路由、Padding、Graph 影响。常规 GPU 驻留场景下 CPU DRAM 通常没有直接变化；Expert Offload 是例外。</p>
+<p><strong>追问：</strong>PP 和 EP 传的也是 Activation 吗？是，PP 主要传 stage 边界 Hidden State，EP 传按 Router 分发/汇聚的 Token Hidden State；它们不是 PD 迁移的历史 KV。</p></details>
+
+<details class="hybrid-question"><summary><strong>06 · 为什么 DeepSeek 适合 DP Attention + EP？与 TP、DCP 区别是什么？</strong></summary>
+<p><strong>主回答：</strong>MLA 共享 latent 在普通 Attention TP 下可能跨 Rank 重复缓存。DP Attention 将请求分配到不同 Attention Rank，每个 Rank 保存自己请求的历史；MoE 仍采用 EP 分布专家。代价是复制 Attention 权重并通过 EP dispatch/combine 交换 Hidden State。DCP 则切同一请求的历史 Context 并合并局部 Attention 结果。全局 TP 参数并不总等于 Attention 的实际 TP 度，具体拓扑以引擎配置为准。</p>
+<p><strong>追问：</strong>TP、DP-A、EP、DCP 的切分维度？矩阵/Head、请求、专家、同一请求历史，分别核算。</p><figure style="margin:12px 0"><a href="/assets/posts/attention-dpa-ep-megamoe.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/attention-dpa-ep-megamoe.svg" width="100%" alt="DP Attention 与 EP 的布局" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">DP Attention 与 EP 的布局 · 点击查看原图</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary><strong>07 · PagedAttention 和 RadixAttention 是什么关系？</strong></summary>
+<p><strong>主回答：</strong>PagedAttention 是逻辑 KV 到物理 Block 的分页式存储及访问机制；现代框架将这一契约内化到 Scheduler、KV Manager、Block Table 和 Attention Backend 中，并不只依赖原始论文时代的独立 CUDA Kernel。SGLang Radix Cache 是前缀匹配与复用，和 vLLM APC 的链式 Block Hash 更接近，解决的是不同层次的问题。</p>
+<p><strong>追问：</strong>能不能同时使用？可以，前缀索引找到可复用状态，再由分页分配器管理实际 KV，Attention Kernel 根据 metadata 读取。</p><figure style="margin:12px 0"><a href="/assets/posts/paged-kv-prefix-index.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/paged-kv-prefix-index.svg" width="100%" alt="分页 KV 与前缀索引" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">分页 KV 与前缀索引 · 点击查看原图</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary><strong>08 · 为什么 Kimi K3 的容量与并发调优比较复杂？</strong></summary>
+<p><strong>主回答：</strong>KDA Recurrent State 的容量主要随并发增长，而 MLA KV 同时受并发和上下文长度影响。混合状态的静态预算、请求槽位、Graph 和权重驻留共同决定能接纳多少请求，先达到上限的一项限制并发。因此理论上更省长上下文状态，并不保证某个低并发工作点或更大模型的绝对吞吐更好。需要实测 KV/State Pool、running requests、retraction、TPOT 与吞吐，而不是只看架构名称。</p>
+<p><strong>追问：</strong>Spec Verify 拒绝后为何不能仅截断 KV 长度？递推状态是可变的，必须恢复被接受边界的 checkpoint 或执行相应重放。</p><figure style="margin:12px 0"><a href="/assets/posts/attention-kimi-k3-k31-memory.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/attention-kimi-k3-k31-memory.svg" width="100%" alt="Kimi K3/K3.1 的混合状态" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">Kimi K3/K3.1 的混合状态 · 点击查看原图</figcaption></figure>
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>03 / 压测与投机解码 · PD、Draft–Verify、硬件、MiniCPM-o</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary><strong>09 · P/D 分离分别怎么压测和调参？</strong></summary>
+<p><strong>主回答：</strong>Prefill 固定 ISL、输出长度尽量短，扫并发、chunk size、并行布局等，观察 Input TPS 和 TTFT 分位数；当吞吐趋于饱和而排队或执行延迟陡增时，就到达需要关注的工作点。Decode 则固定上下文分布和目标 OSL，扫实际 running batch、Graph bucket、投机深度、Kernel 与通信，观察 Output TPS、TPOT、显存和失败率。在 SLO 下选 Goodput 最优点，而不是单独追求最大并发；P/D 实际配比还取决于输入/输出负载与传输开销。</p>
+<p><strong>追问：</strong>CUDA Graph 为什么仍要提？它通常是已开启的基线优化，但 capture shape、padding、workspace 和 fallback 都会影响容量和收益。</p></details>
+
+<details class="hybrid-question"><summary><strong>10 · MTP、EAGLE、DFlash、DSpark、N-gram 的区别和加速条件？</strong></summary>
+<p><strong>主回答：</strong>它们共享 Draft–Verify–Commit，但 Draft 机制不同：MTP 可利用模型内置预测模块做条件多步预测；EAGLE 利用 Target 特征进行 AR/树状预测；DFlash 一次 block forward 并行预测；DSpark 使用并行 Backbone 和轻量顺序 Markov Head，并结合置信度和硬件感知预算；N-gram 则直接匹配历史 Token，不需要额外神经 Draft。收益取决于每轮有效提交 Token 与真实 Draft、Verify、Runtime 成本的比值，不能只比较接受率。高并发时 Verify 可能使计算、通信或显存成为新的瓶颈。</p>
+<p><strong>追问：</strong>为什么投机解码影响 Attention Kernel？一次 Verify 有多个 Query 位置，可能走 Extend 路径，改变算术强度、Activation 和 EP dispatch 规模。完整原理与训练见 <a href="/blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/">投机解码全景</a>。</p></details>
+
+<details class="hybrid-question"><summary><strong>11 · 同一个模型在 Hopper 和 Blackwell 上为什么可能差距很大？</strong></summary>
+<p><strong>主回答：</strong>比较的不只是纸面 FLOPs，还要核对 HBM 容量/带宽、Tensor Core 精度支持、低精度 scale 格式、Attention/GEMM Kernel 覆盖、通信与 Runtime。新架构专用路径可能需要旧架构独立实现或 fallback；不能说 Hopper 完全不支持 FP8。压测时固定模型、负载和拓扑，分别记录实际 backend、kernel 路径与容量上限，再做公平性能归因。</p>
+<p><strong>追问：</strong>为什么我的融合 PR 主要针对 Blackwell 路径？它针对 CUDA UE8M0 FP8 wo_a 的特定数据格式与 Kernel；Hopper FP32 scale 路径和其他 Backend 需独立适配与验证。</p></details>
+
+<details class="hybrid-question"><summary><strong>12 · MiniCPM-o 的 DSpark 训推为什么最终实时路径没用？</strong></summary>
+<p><strong>主回答：</strong>我冻结 Qwen3-8B LLM Backbone，从多层 Target Hidden States 建立离线 Teacher Cache，然后用 B300 八卡 DP 适配 DSpark Draft。独立文本评测改善了接受长度，Ascend 独立生成也有加速。但全双工 Omni 还包含 Encoder、Talker 和音频生成等组件，短 Chunk 不能充分摊销 Draft/Verify，实时输出出现碎片化，最终未将 DSpark 晋升到实时 Thinker 路径。具体同步/状态问题仍是待验证假设，不能直接把退化归结为训练精度差。轻量 N-gram 不需要神经 Draft，但最终配置以项目记录为准。</p>
+<p><strong>追问：</strong>哪部分数据最耗时？离线 Teacher Forward/Rollout 与 Hidden 提取、写入 Cache 的整个准备环节耗时显著；不要在没有独立计时的情况下把耗时全部归到某个子步骤。详见 <a href="/blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/">投机解码训推案例</a>。</p></details>
+</div>
+</details>
+<p style="font-size:.9em">详细推导见正文第 3、9.7 节；完整面试复盘见末尾第 10 节。</p>
+</div>
+</details>
+<!-- attention-review-end -->
+
+
 最近从手写 MHA、GQA 一路看到 MLA、Linear Attention、KDA 和 DSA，最困惑的地方并不是某一个公式，而是**它们似乎都在优化长上下文，却又能同时出现在同一个模型里**。例如 Kimi K3 有 69 层 KDA 和 24 层 MLA；K3.1 又在保留 KDA 的同时把那 24 层变成带 Indexer 的 DSA。MLA、KDA 和 DSA 到底是什么关系？
 
 我后来发现，问题出在分类方式：**有的方案决定一份历史要存成什么形状，有的决定这次 Query 访问哪些历史位置，还有的直接改变历史信息的更新方式**。把它们强行画成一条从 MHA 进化到 KDA 的链，就会越来越乱。
