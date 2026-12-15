@@ -11,7 +11,7 @@ permalink: /blog/2026/12/15/cpu-systems-arm-x86-hpc-runtime/
 ---
 
 <!-- infra-review-start -->
-<details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px"><summary style="cursor:pointer;font-weight:700">CPU Systems 面试速查 · 16 个问题（点击展开）</summary><p>先口述，再展开参考答案。各题默认收起。</p>
+<details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px"><summary style="cursor:pointer;font-weight:700">CPU Systems 面试速查 · 19 个问题（点击展开）</summary><p>先口述，再展开参考答案。各题默认收起。</p>
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · Arm 与 x86 是性能分类吗？</strong></summary><p><strong>参考回答：</strong>不是，首先是 ISA；比较具体微架构、SIMD、频率、内存、编译器和库。</p></details>
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · CPU 跑算子慢在哪里？</strong></summary><p><strong>参考回答：</strong>区分 frontend/branch、执行端口/依赖、cache/TLB/DRAM、线程同步、NUMA 与通信。使用 roofline 和计数器定位。</p></details>
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · HPL、HPCG、FFT 的区别？</strong></summary><p><strong>参考回答：</strong>HPL 是稠密线性求解 benchmark；HPCG 是稀疏迭代求解 benchmark；FFT 是算法，FFTW 是库。</p></details>
@@ -28,6 +28,9 @@ permalink: /blog/2026/12/15/cpu-systems-arm-x86-hpc-runtime/
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>14 · Pinned Memory、HugeTLB、KV Page 有什么区别？</strong></summary><p><strong>参考回答：</strong>Pinned 约束主机物理页迁移/换出以支持 DMA；HugeTLB 是显式大页机制；KV Page 是模型运行时的 token 块管理单位。</p></details>
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>15 · Page Cache、Swap、KV Offload 有什么区别？</strong></summary><p><strong>参考回答：</strong>Page Cache 缓存文件内容；Swap 是内核回收匿名页的一种机制；KV Offload 是运行时主动迁移或复用 KV 数据。</p></details>
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>16 · CPU 频率、C-state 和 IRQ 为什么影响 p99？</strong></summary><p><strong>参考回答：</strong>频率变化、深度空闲态唤醒及关键线程被中断或抢占可能延长调度路径；结合功耗和真实负载 A/B，不能盲目全关。</p></details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>17 · Pinned Memory 加 non_blocking 就一定能 overlap 吗？</strong></summary><p><strong>参考回答：</strong>不一定；需要独立工作、stream 与正确依赖、buffer 生命周期、硬件支持。</p></details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>18 · 绑核与 CPU quota 有什么区别？</strong></summary><p><strong>参考回答：</strong>affinity 限定核，quota 限定时间预算；还要看 cpuset、NUMA 和 throttling。</p></details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>19 · 为什么替换 malloc 可能影响推理性能？</strong></summary><p><strong>参考回答：</strong>高频小对象分配会受缓存命中、锁争用及碎片影响，需比较 p99、RSS 和吞吐，而非默认某个 allocator 更优。</p></details>
 </details>
 <!-- infra-review-end -->
 
@@ -405,6 +408,91 @@ perf list | grep -i tlb
 ~~~
 
 性能 governor、IRQ 布置、C-state 限制和 allocator 替换都依工作负载与部署环境。CPU/GPU/NIC 的局部性、线程可用核心、延迟和整机功耗应综合评估。HPC 关注最慢 rank 与通信同步；Serving 则还需看 TTFT/TPOT、队列与端到端 Goodput。
+
+### 8A.5 第三章逐节对照：从 OS 机制到工程调优
+
+参考：[AI Infra 学习社区 · AI Systems Performance Engineering 第三章](https://se7en.mintlify.app/books/ai-systems-performance-engineering/chapters/ch03)。下表为阅读索引，后续实验与诊断是本文针对 HPC/Serving 的延伸设计，不是社区原文的实测数据。
+
+| 原文小节 | 本文对应及扩展 |
+| --- | --- |
+| §1.1 NUMA 感知与 CPU 绑定 | §8.2、§8A.3；设备拓扑、first touch、DataLoader 绑定 |
+| §1.2 页锁定内存 | §8A.3、下文 H2D 实验 |
+| §1.3 透明大页 | §8A.1–2；额外讨论 FFT 与 MPI rank 抖动 |
+| §1.4 调度器与中断亲和性 | §8A.4、下文线程和 cgroup 诊断 |
+| §1.5 虚拟内存与 Swap | §8A.3；区分匿名页回收与 KV Offload |
+| §1.6 文件系统缓存 | §8A.3、下文 checkpoint 与 writeback |
+| §1.7 CPU 频率与 C-states | §8A.4；功耗与延迟对照 |
+| §1.8 Host 内存分配器 | 下文 malloc 路径与 RSS 分析 |
+| §5.4–5.5 QoS 与拓扑感知调度 | 下文容器 CPU 资源边界 |
+
+**NUMA 与 DataLoader。** 参考原文 §1.1：先查 GPU/NIC 的 PCIe 邻近 CPU，再放置数据准备线程及内存。原文展示的单 socket EPYC 案例中，local 与 remote H2D 结果接近，说明 NUMA 收益不能脱离实际拓扑。本文建议将 CPU affinity 和 memory policy 独立成两个变量：CPU local / memory local、CPU local / memory remote、CPU remote / memory local、CPU remote / memory remote。在 PyTorch 多进程 DataLoader 中，worker_init_fn 可设置每个 worker 的 CPU affinity，内存放置则需要另外设置策略或通过初始化路径保证局部性；DDP rank 和 GPU 对应关系应使用 local rank 与实际可见设备映射，不能假定 PCIe 编号等于进程内 CUDA ordinal。NVML、sysfs 与 nvidia-smi topo 的拓扑信息可交叉验证；无法识别设备 NUMA 时不要把进程 preferred node 当作设备物理位置的证明。
+
+~~~bash
+# 先观察，不改变节点配置
+numactl -H
+nvidia-smi topo -m
+numactl --show
+grep -E 'Cpus_allowed_list|Mems_allowed_list' /proc/self/status
+numastat -p PID
+~~~
+
+**Pinned Memory 与异步传输。** 参考原文 §1.2 和 [PyTorch 官方 pin_memory/non_blocking 教程](https://docs.pytorch.org/tutorials/intermediate/pinmem_nonblock.html)。DataLoader 的 pin_memory=True 与 Tensor.to(non_blocking=True) 是两个不同环节；前者准备适于 DMA 的 host buffer，后者尝试减少 host 等待。真正与独立 GPU 计算重叠还需要适当的 stream、硬件能力、事件依赖和 buffer 生命周期。手动在关键线程逐 batch pin 可能反而增加延迟。
+
+下面是本文设计的 H2D 微基准，分开比较 pageable/pinned 和 blocking/non_blocking；它只测预分配后的拷贝，不包含 pinning 成本或 GPU compute overlap。运行时按机器条件设置 NUMA，不能将示例视作实际测量值。
+
+~~~python
+import time
+import torch
+
+n = 16 * 1024 * 1024
+reps = 100
+dst = torch.empty(n, device="cuda", dtype=torch.float32)
+for pinned in (False, True):
+    src = torch.empty(n, dtype=torch.float32, pin_memory=pinned)
+    src.fill_(1)
+    for non_blocking in (False, True):
+        for _ in range(5):
+            dst.copy_(src, non_blocking=non_blocking)
+        torch.cuda.synchronize()
+        start = time.perf_counter()
+        for _ in range(reps):
+            dst.copy_(src, non_blocking=non_blocking)
+        torch.cuda.synchronize()
+        elapsed = time.perf_counter() - start
+        assert dst[0].item() == 1
+        gbps = src.numel() * src.element_size() * reps / elapsed / 1e9
+        print(pinned, non_blocking, gbps)
+~~~
+
+如果要研究真实重叠，增加独立 copy stream 与 compute stream，用 CUDA Event 建立生产者/消费者依赖；在 DMA 完成之前不得修改或复用对应 host buffer。参见 [PyTorch CUDA semantics](https://docs.pytorch.org/docs/stable/notes/cuda)。
+
+**线程、IRQ 与容器资源。** 原文 §1.4 关注调度抖动。普通公平调度与实时 FIFO/RR 属于不同策略；Linux 6.6 起公平调度逐步转向 EEVDF，不能将历史 CFS 的红黑树选择规则直接当成所有新内核的实现。实时优先级可能饿死系统线程，不能在共享服务器随意设置。参见 [Linux EEVDF](https://docs.kernel.org/scheduler/sched-eevdf.html)。区分 affinity（在哪里运行）、quota（一定周期内可运行多久）、weight（竞争时相对份额）：
+
+~~~bash
+ps -L -p PID -o pid,tid,psr,policy,rtprio,ni,comm
+grep -Ei 'nvidia|mlx|eth|nvme' /proc/interrupts
+cat /proc/self/cgroup
+# cgroup v2：在目标进程对应的 cgroup 目录内观察
+cat cpu.max cpu.stat cpuset.cpus.effective cpuset.mems.effective
+~~~
+
+对 SGLang 来说，即使宿主机有 128 核，容器可运行的 CPU 集合及时间预算也可能远小于该值；nr_throttled 和 throttled_usec 的变化有助于发现 quota 抖动。IRQ、通信辅助线程与 tokenizer/scheduler 应根据设备局部性和实测热点分配，而非统一绑到同一组核。参见 [Linux cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html)。Kubernetes 层进一步涉及 Guaranteed QoS、CPU Manager static 策略（符合条件的整数 CPU 请求）和 Topology Manager 的 NUMA 对齐；资源配额、绑核与拓扑约束不是同一个功能。参见 [Kubernetes CPU Manager](https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/) 与 [Topology Manager](https://kubernetes.io/docs/tasks/administer-cluster/topology-manager/)。
+
+**Swap、文件缓存与 checkpoint。** 区分匿名内存压力、文件读取缓存和脏页写回。训练 checkpoint 的后台 staging 可能增加 Host DRAM 需求；异步保存并不消除数据复制、写入或一致性成本，需限制同时进行的 checkpoint。对于分布式 ETL，可把读取、解码、写入分别测量，避免把 page cache 命中的结果作为磁盘带宽。诊断时关注 vmstat 的 si/so、/proc/meminfo 的 Dirty/Writeback、iostat 的延迟及内存压力；系统级 dirty 阈值必须在授权环境内单独测试。参考原文 §1.5–1.6。
+
+**CPU 频率与 C-states。** P-state 主要涉及活动时的性能/频率，C-state 是空闲状态；performance governor 不等于锁死最高频率，实际还受功耗、温度和驱动控制。使用 cpupower frequency-info / idle-info 检查平台能力，联合 p99 与功耗做 A/B。对 ARM 鲲鹏不要照搬 Intel 专属的 idle driver 参数。参考原文 §1.7。
+
+**Host allocator。** 参考原文 §1.8，结合实现文档补充版本边界：
+
+| allocator | 主要结构 | 诊断重点 |
+| --- | --- | --- |
+| glibc ptmalloc | arena、bins、线程 tcache | 跨线程分配释放、锁、RSS |
+| jemalloc | size class、tcache、arena、slab/extent | 分配热点、碎片、retained memory |
+| TCMalloc | 本地缓存、共享缓存、页级后端 | 现代版本可用 per-CPU cache；勿与 gperftools 旧实现混同 |
+
+jemalloc 和 TCMalloc 不保证更快；arena、缓存和回收策略存在吞吐与常驻内存的取舍。RSS 高不必然是泄漏，也可能是 allocator 保留、文件映射或 pinned pool。对短生命周期的 tokenizer buffer、JSON 对象、ETL batch，先采样分配频次和生命周期，再比较默认 allocator、替代 allocator、对象复用三个实验。LD_PRELOAD 仅影响可被动态替换的相关分配路径，不代表替换 GPU allocator 或所有 Python 对象分配。参考 [jemalloc 手册](https://jemalloc.net/jemalloc.3.html) 与 [TCMalloc 设计](https://google.github.io/tcmalloc/design.html)。
+
+上述代码和实验方案是学习用途，尚未在鲲鹏或 GPU 实机运行；本文没有把来源中的平台结果或经验参数当成自己的实测。
 
 ## 9. 复习与可复现实验路线
 {: #practice}
