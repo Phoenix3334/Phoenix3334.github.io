@@ -49,7 +49,7 @@ permalink: /blog/2026/12/15/cpu-systems-arm-x86-hpc-runtime/
 #post-body:has(.cpu-reading-marker) details.hybrid-question[open]>summary+*,#post-body:has(.cpu-reading-marker) #infra-review[open]>summary+*{margin-top:15px}
 #post-body:has(.cpu-reading-marker) details.hybrid-question[open]>:last-child,#post-body:has(.cpu-reading-marker) #infra-review[open]>:last-child{margin-bottom:15px}
 #post-body:has(.cpu-reading-marker) details.hybrid-question p{font-size:15px;line-height:1.75;margin-bottom:12px}
-#post-body:has(.cpu-reading-marker) details.hybrid-question p>strong:only-child{display:block;margin-top:20px;padding-top:12px;border-top:1px solid var(--line);font-size:16px;color:var(--cpu-accent)}
+#post-body:has(.cpu-reading-marker) details.hybrid-question .cpu-fold-label{margin-top:22px;padding-top:12px;border-top:1px solid var(--line);font-size:16px;color:var(--cpu-accent)}
 #post-body:has(.cpu-reading-marker) details.hybrid-question pre{margin-top:14px;margin-bottom:18px}
 #post-body:has(.cpu-reading-marker) details.hybrid-question ul{font-size:15px;line-height:1.75}
 #post-body:has(.cpu-reading-marker) :is(summary,a):focus-visible{outline:2px solid var(--cpu-accent);outline-offset:2px}
@@ -85,7 +85,7 @@ permalink: /blog/2026/12/15/cpu-systems-arm-x86-hpc-runtime/
 旧文讲跨设备执行与互连，这里以 CPU 自身为主。先读正文，项目命令、详细推导和系统配置放在对应章节的折叠区。历史成绩、理论示例和待验证假设均单独标明。
 
 ## 01 · CPU 怎么计算：从 Arm / x86 到算子
-{: #architecture}
+{: #architecture .focus-chapter}
 
 先从一个简单问题开始：一段 C++ 循环做矩阵运算，CPU 到底在忙什么？
 
@@ -172,6 +172,7 @@ CPU 的 Cache Blocking 与 GPU 的 Tiling 是类似思想，但 CPU Cache 主要
 <summary style="cursor:pointer;font-weight:650">深入：AXPY 的 NEON / AVX 代码、GEMM 分块及多核并行</summary>
 
 **3.1 AXPY：为什么向量更宽不一定更快？**
+{: .cpu-fold-label }
 
 AXPY：y = a × x + y。每元素 2 FLOPs，若 FP32 x/y 都从 DRAM 读、y 写回，近似 12 bytes/element，算术强度 I ≈ 1/6 FLOP/byte。实际流量受缓存和写策略影响。
 
@@ -203,6 +204,7 @@ Roofline: P ≤ min(P_peak, BW × I)。假设峰值 2 TFLOP/s、DRAM 带宽 200 
 该 AXPY 的理论 DRAM 带宽上限仅约 33.3 GFLOP/s；即使扩大 SIMD 宽度，带宽饱和后收益也会缩小。示例不是实测，bytes 与 BW 必须对应同一存储层。
 
 **3.2 GEMM：CPU 的 Tiling 与 GPU 的 Tiling**
+{: .cpu-fold-label }
 
 C = A × B + C，M×K 与 K×N 的矩阵乘法约 2MNK FLOPs。高性能 BLAS 将矩阵分块、packing 为连续布局，使用寄存器 microkernel 复用数据。小矩阵的 packing 成本可能超过收益。
 
@@ -217,6 +219,7 @@ C = A × B + C，M×K 与 K×N 的矩阵乘法约 2MNK FLOPs。高性能 BLAS �
 Cache 通常由硬件管理，GPU shared memory 常由软件显式组织；两者不能逐项等同。CPU 算子同样有融合机会，例如 bias + activation 避免中间数组落内存，但需权衡向量化和代码复杂度。
 
 **3.3 四层并行：ILP、SIMD、多核与 MPI**
+{: .cpu-fold-label }
 
 单核 ILP → SIMD 数据并行 → OpenMP/pthread 多线程 → MPI 多进程/多节点。MPI + OpenMP 混合方式可以按 NUMA 域放置 rank，再让线程处理本地数据。
 
@@ -228,7 +231,7 @@ Amdahl：S(N) = 1 / (f + (1−f)/N)。若串行部分 5%，32 worker 的理想�
 
 
 ## 02 · 数据为什么慢：Cache、DRAM、NUMA 与地址转换
-{: #memory-hierarchy}
+{: #memory-hierarchy .focus-chapter}
 
 如果 CPU 算术单元已经很快，最常见的下一个问题就是数据送不过来。寄存器直接供指令使用，L1/L2/LLC 一般用 SRAM 实现，容量越往下越大、访问成本通常越高。
 
@@ -304,7 +307,7 @@ L3 是否跨实例共享由 backend 配置决定，并非必然是本地 SSD。H
 
 
 ## 03 · 鲲鹏 HPC 实践：为什么 FFT 和 HPCG 的调参方式不同？
-{: #hpc}
+{: #hpc .focus-chapter}
 
 HPC 是一类高性能科学计算任务，不是某个算子。FFT 是频域转换算法，FFTW 是实现库；HPL 和 HPCG 是衡量不同系统能力的 benchmark。把它们放在一起，最容易看清计算密度和数据流的差异。
 
@@ -332,6 +335,7 @@ FFTW 的 Planner 会为给定形状与布局挑选执行方案。PATIENT 愿意�
 <summary style="cursor:pointer;font-weight:650">展开 FFTW 项目：历史参数、阶段成绩、PATIENT/Wisdom 与源码</summary>
 
 **历史调优记录：256³ FFTW**
+{: .cpu-fold-label }
 
 最终的项目记录是 500 次测量，555.001 GFLOP/s，对应原始基线 80.965 GFLOP/s（约 6.85×）。早期整理笔记还记录了下列阶段值；它们不是当前重新跑出的对照，也缺少完整原始日志，因此不适合将每段增量全部归因于单个开关。
 
@@ -362,6 +366,7 @@ FFT 原始测试节点型号、每一阶段命令、线程数、编译 flags 和
 -r 是 bench 的测量重复次数参数，不等于给 FFT 算法修改了 500 次迭代；-s 是测速入口，-opatient 扩大 planner 搜索范围，-owisdom 加载/保存 wis.dat。更高重复次数改变统计口径与运行条件，不应说增加 -r 本身加速了内核。Wisdom 要与尺寸、布局、线程与实现兼容；比较时将 planning 与 execution 分开。
 
 **项目链接与源码阅读**
+{: .cpu-fold-label }
 
 - [个人 FFTW fork](https://github.com/Phoenix3334/fftw3)；[tests/README](https://github.com/Phoenix3334/fftw3/blob/master/tests/README)、[README 构建说明](https://github.com/Phoenix3334/fftw3/blob/master/README)。当前可见提交主要为 upstream，不能证明竞赛修改均已公开。
 - [官方 FFTW](https://github.com/FFTW/fftw3)、[Planner flags](https://www.fftw.org/fftw3_doc/Planner-Flags.html)、[Wisdom](https://www.fftw.org/fftw3_doc/Words-of-Wisdom_002dSaving-Plans.html)。源码仓库的 genfft 生成器需要额外工具链，发布 tarball 则包含生成代码。查看 codelet、SIMD backend、planner，而不是只背编译命令。
@@ -385,6 +390,7 @@ MPI rank 可以拥有一个子域，OpenMP 线程负责子域内并行。Rank �
 <summary style="cursor:pointer;font-weight:650">展开 HPCG 项目：实际运行参数、模块性能、Intel oneMKL 教程</summary>
 
 **项目记录：鲲鹏 HPCG 3.1**
+{: .cpu-fold-label }
 
 | 项目 | 历史参数 |
 | --- | --- |
@@ -431,6 +437,7 @@ MG 是主要耗时部分，不能把 MG 的 42.2493 当总体分。321.031 s 短
 历史代码修改记录有 WAXPBY 手动循环/OpenMP、KML ddot、SYMGS 前后向扫描修正、MG 补充 SpMV；SYMGS 有数据依赖，若改并行算法须保持正确性或用合法 coloring/level 方法，不能盲目 parallel for。结果是个人报告记录，未在本次重新运行或认证。
 
 **项目及教程**
+{: .cpu-fold-label }
 
 - [HPCG 官方源码](https://github.com/hpcg-benchmark/hpcg)、[HPCG 官网](https://www.hpcg-benchmark.org/)；未找到个人修改版公开链接，不虚构。
 - [Intel oneMKL：CPU Optimized HPCG 入门](https://www.intel.com/content/www/us/en/docs/onemkl/developer-guide-linux/2024-2/getting-started-with-intel-cpu-optimized-hpcg.html)、[Intel oneMKL：选择 MPI、线程与问题规模](https://www.intel.com/content/www/us/en/docs/onemkl/developer-guide-linux/2024-2/choosing-the-best-configuration-and-problem-sizes.html)、[Intel Xeon HPC 集群调优](https://www.intel.com/content/www/us/en/developer/articles/guide/hpc-cluster-tuning-on-3rd-generation-xeon.html)。
@@ -460,7 +467,7 @@ Intel 指南的价值不是把 Xeon 推荐配置原样复制到鲲鹏，而是�
 
 
 ## 04 · Linux 系统调优：不是调了一堆开关，而是减少等待
-{: #linux-tuning}
+{: #linux-tuning .focus-chapter}
 
 到这里，CPU 计算路径和访存路径已经分清。Linux 还决定了线程在哪个核心执行、内存页放在哪里、什么时候被抢占，以及设备 I/O 的供给。
 
@@ -693,7 +700,7 @@ LD_PRELOAD 仅影响可被动态替换的相关分配路径，不代表替换 GP
 
 
 ## 05 · LLM 推理里的 CPU：计算后端、Host 和 Offload
-{: #host}
+{: #host .focus-chapter}
 
 传统 CPU 算子与现在的 SGLang 并不是两套不相关的知识。如果 CPU 自己跑模型，就需要 SIMD GEMM/GEMV、量化解码和 DDR 带宽；如果 GPU 跑模型，CPU 则负责请求、Tokenization、调度、驱动提交与输出。GPU 计算越快，Host 开销越可能暴露在关键路径中。
 
@@ -827,7 +834,7 @@ ETL 更关心 GB/s、samples/s、成本/TB、数据一致性及任务重试；Se
 
 
 ## 06 · 实际碰到 CPU 瓶颈，怎么从现象走到证据？
-{: #profiling}
+{: #profiling .focus-chapter}
 
 不要直接把 CPU 使用率高当成性能问题，也不要因为 GPU 有空泡就直接认定是 CPU。先明确 workload 与目标指标，然后看关键路径到底是算、存、等，还是数据供给。每次只改一个可控变量，先验证正确性，再看真实端到端收益。
 {: .cpu-key }
@@ -853,6 +860,7 @@ ETL 更关心 GB/s、samples/s、成本/TB、数据一致性及任务重试；Se
 | p99 延迟升高 | NUMA、page fault、抢占、网络、队列 | p50/p95/p99 与受控实验 |
 
 **8.1 工具和常用命令**
+{: .cpu-fold-label }
 
 ~~~bash
 lscpu
@@ -871,6 +879,7 @@ perf 需要相应权限，PMU 事件因 CPU、内核和虚拟化而变化，cach
 昇腾可结合 msprof。容器中还要确认 cgroup CPU quota/cpuset，避免误把宿主机总核数当作进程可用核数。
 
 **8.2 NUMA 调优不是只运行一条绑核命令**
+{: .cpu-fold-label }
 
 先查 CPU、内存、GPU/NIC 拓扑；再比较本地与远端分配，检查线程迁移和页分布。对于纯 CPU HPC，可比较不同 rank/thread 布置；对于异构推理，可比较设备邻近 CPU + 本地 pinned memory 的组合。以下只是示意，node 编号须按机器拓扑修改：
 
