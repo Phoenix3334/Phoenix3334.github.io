@@ -3,7 +3,7 @@ layout: post
 title: "注意力机制到底在优化什么？从 MHA、MLA 到 KDA、DSA"
 date: 2026-11-19 22:15:00 +0800
 lang: zh-CN
-summary: "从 MHA、MLA、DSA、KDA 到 FlashAttention、FlashMLA、FlashKDA，理解注意力机制、Kernel 执行排布、Online Softmax 与 DCP LSE 合并如何共同决定推理性能。"
+summary: "从 MHA、MLA、DSA、KDA 到 FlashAttention、FlashMLA、FlashKDA，理解注意力机制、Kernel 与 Runtime；补充 DeepSeek-V4 Shared KV、Inverse RoPE + FP8 Fusion 实战和 AI Infra 面试复盘。"
 tags: [Attention, FlashAttention, FlashMLA, FlashKDA, GQA, MLA, DSA, KDA, Kimi-K3, GPU-Kernels, Inference-Systems]
 ---
 
@@ -337,6 +337,49 @@ out_h = Σ_j attention_h,j × V_j,h
 DeepSeek MLA 因而把 **Content 与 Position 解耦**：Content Score 在压缩空间中计算，RoPE Score 使用额外缓存的 64 维共享位置 Key。两部分相加后仍然使用 Softmax。付出每 Token 每层额外 64 个缓存元素，就避免了每步重建全部历史 Content K。
 
 这也说明 **MLA 不是 Linear Attention**：Dense MLA 仍然对有效历史计算 Softmax，只是每条历史记录更紧凑；它并未将所有历史压缩进一个与长度无关、每步持续更新的单一 State。**Prefill 与 Decode 的算子最优实现也不一定相同**：Prefill 中大量 Query 同时计算，未吸收形式有时更便于利用高效矩阵 Kernel；Decode 则更看重减少历史 KV 的重建和读取。
+
+### 从 DeepSeek-V3 的 Decoupled RoPE 到 V4 的 Shared KV 与 Inverse RoPE
+
+前面讨论的 512 维 content latent + 64 维 position key 是 DeepSeek-V2/V3 风格 MLA 的典型例子。不能直接把这个 576 维缓存布局套到 V4。根据 [DeepSeek-V4 模型文档（§2.3 对应实现）](https://huggingface.co/docs/transformers/v5.12.0/model_doc/deepseek_v4)，V4 使用 Shared K=V MQA、Partial RoPE 和 grouped low-rank output projection。在 CSA/HCA/SWA 等历史访问机制之上，其主 Attention 的共享 entry 为 512 维，前 448 维是 NoPE，后 64 维携带位置旋转。
+
+<figure class="technical-figure">
+  <a href="/assets/posts/dsv4-shared-kv-inverse-rope.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/dsv4-shared-kv-inverse-rope.svg" width="100%" alt="V3 的独立 RoPE Key 与 V4 的 Shared KV、Partial RoPE、Inverse RoPE 对比" loading="lazy" decoding="async"></a>
+  <figcaption>图 · V3 和 V4 的位置编码与 Value 路径不是同一结构 · <a href="/assets/posts/dsv4-shared-kv-inverse-rope.svg" target="_blank" rel="noopener noreferrer">查看高清 SVG ↗</a></figcaption>
+</figure>
+
+
+| 机制 | V2/V3 风格 MLA（权重吸收视角） | V4 Shared K=V |
+| --- | --- | --- |
+| 内容表示 | 共享 512 维 latent | 共享 entry 的 448 维 NoPE |
+| 位置表示 | 独立 64 维 RoPE Key | 共享 entry 的末尾 64 维 |
+| Value | 内容 latent，不使用位置 Key | 与 Key 共享同一表示 |
+| 输出处理 | Value 上投影及输出投影 | 输出尾部逆旋转，再 grouped wo_a / wo_b |
+
+这里的维度是典型模型配置，不能由此直接推导所有变体或物理量化布局。CSA（典型 4:1）将历史压缩后再经 Indexer 稀疏选择；HCA（典型 128:1）在更粗粒度压缩条目上做稠密 Attention；SWA 提供近期细粒度历史。它们决定的是访问集合，Shared KV 与 RoPE 决定的是参与计算的表示。
+
+**为什么普通 Attention 通常不用 Inverse RoPE，而 V4 要用？**
+
+设 m 为当前 Query 位置，n 为历史 entry 的位置（压缩条目的位置按模型定义），R(p) 为 RoPE 在位置 p 的块对角旋转矩阵，满足 R(p)ᵀ = R(−p)，R(a)R(b) = R(a+b)。对 Query 与 Key 的位置分量：
+
+~~~text
+q_m^rot = R(m) q_m
+k_n^rot = R(n) k_n
+(q_m^rot)^T k_n^rot = q_m^T R(n-m) k_n
+~~~
+
+常规 Attention 的 Value 不随 Key 一同旋转。V4 共享 K=V，则 Attention 权重 α_mn 对旋转后的 Value 尾部做加权求和：
+
+~~~text
+o_m^rope = Σ_n α_mn R(n) v_n^rope
+
+Inverse RoPE:
+o_hat_m^rope = R(-m) o_m^rope
+             = Σ_n α_mn R(n-m) v_n^rope
+
+o_hat_m^nope = o_m^nope
+~~~
+
+因此，逆旋转把输出的尾部位置分量变换到当前 Query 的相对坐标系，而不是完全抹去位置编码。即便 n≠m，R(n−m) 仍保留相对旋转。不能说 V4 的这个操作在数学上完全等价于普通 Attention 的未旋转 Value。这个结论是根据旋转矩阵性质对模型文档描述所做的推导；不是本人对训练精度或长上下文能力的独立消融实验。
 
 ### 从 MLA 到 DP-A：为什么 Attention 不继续按 Head 做 TP？
 
@@ -905,6 +948,162 @@ Runtime：决定多设备怎样协同
 
 这也把前面几篇内容连起来了：第 06 篇的显存访问量告诉我们数据从哪里来，第 07 篇的 Online Softmax 告诉我们如何分块归约，第 08 篇的 Kernel 执行排布则回答 Tile、循环顺序、寄存器和 SRAM/片上存储怎样决定实际性能。**模型公式只是起点，数据如何流动、计算如何排布，才决定它能否在真实硬件上高效运行。**
 
+### 9.7 工程实战：SGLang #43786 · Inverse RoPE + FP8 Activation Quantization
+
+阅读 [vLLM 小课堂：从压缩注意力到可执行推理](https://princepride.github.io/live-streaming-tools/vllm_deepseek_v4_internals/final/blog/#indexer_1) 时，我注意到其 C4A Decode 图中的第二类顺序融合，和我之前的 [SGLang PR #43786](https://github.com/sgl-project/sglang/pull/43786) 对应的是同一种数据流优化思路：Attention 输出的逆旋转和 FP8 量化之间，减少中间 BF16 数据的全局内存往返。不过 vLLM 的图与 SGLang 的具体实现、硬件路径和实验数据不是同一份证据，不能把该讲座中泛化的小算子融合倍率当作我的 PR 的性能结果。
+
+#### 9.7.1 算子在模型里的位置
+
+~~~text
+Hidden States
+  → Query projection / shared KV / compressor / indexer
+  → Core Attention（如 FlashMLA）
+  → BF16 output [T, H_local, 512]
+  → Inverse RoPE（每个 head 最后 64 维）
+  → reshape [T, G_local, D_group]
+  → FP8 activation quantization
+  → wo_a grouped FP8 DeepGEMM
+  → wo_b output projection
+~~~
+
+T 是当前 Rank 实际处理的 Token 行数，H_local 是本地 Query Head 数，G_local 是本地输出投影分组数，D_group = heads_per_group × 512。在测试采用的 D_group=4096 时，每组包含 8 个 Head。wo_a 将各组宽输入投影至对应的低秩维度，再由 wo_b 映射回 hidden_size；可参考 [vLLM grouped wo_a API](https://docs.vllm.ai/en/latest/api/vllm/models/deepseek_v4/common/grouped_wo_a/)。
+
+我做的是 **wo_a 输入 Activation 的前处理融合**，不是把 FlashMLA 与 DeepGEMM 合为一个 Kernel，不是 KV Cache 量化，也不是重新设计 Attention 的数学语义。
+
+<figure class="technical-figure">
+  <a href="/assets/posts/dsv4-inverse-rope-fp8-fusion.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/dsv4-inverse-rope-fp8-fusion.svg" width="100%" alt="独立 inverse RoPE 和 FP8 Quant kernel 与融合路径对比" loading="lazy" decoding="async"></a>
+  <figcaption>图 · #43786 的真实融合边界：保留 BF16 舍入而省去中间全局写回 · <a href="/assets/posts/dsv4-inverse-rope-fp8-fusion.svg" target="_blank" rel="noopener noreferrer">查看高清 SVG ↗</a></figcaption>
+</figure>
+
+
+#### 9.7.2 为什么 FP8 Quant 不能只说成一个 cast？
+
+在本 PR 的 CUDA UE8M0 路径中，Activation 输入为 BF16，每 128 个元素构成一个量化组。E4M3 的最大有限正值为 448；对每组先做 absmax reduction（该实现 absmax 下限为 1e-10），根据实际 UE8M0 编码规则生成 scale，再将输入乘以逆 scale，转换为 FP8 E4M3。
+
+~~~text
+a = max(max(abs(x_group)), 1e-10)
+s_code = cast_to_ue8m0(a / 448)
+s_inv = inv_scale_ue8m0(s_code)
+q = pack_fp8(x_group * s_inv)
+~~~
+
+这是根据 PR 的共享 QuantizeWoAGroup 函数整理的伪代码。UE8M0 是指数型 scale 格式，实际 scale 受编码和舍入规则限制；不能把上式简写成任意 FP32 的 a/448 后就声称完全等价。每 512 维 Head 对应 4 个 128 元素量化组，只有最后一组的最后 64 个元素需要逆旋转。4 个 1-byte scale 可以打包进一个 int32；实际 scale storage 按 group、packed hidden 和 aligned tokens 布局，输出 view 与 stride 必须符合 DeepGEMM 的约定。末尾不足四个 scale 时，未使用的 pack byte 也要按契约清零。
+
+<figure class="technical-figure">
+  <a href="/assets/posts/dsv4-fp8-quant-rounding.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/dsv4-fp8-quant-rounding.svg" width="100%" alt="128 元素量化组、UE8M0 scale 和 BF16 rounding boundary" loading="lazy" decoding="async"></a>
+  <figcaption>图 · FP8 不是单纯的类型转换，而是包含分组 reduction、scale 编码和数据布局的执行契约 · <a href="/assets/posts/dsv4-fp8-quant-rounding.svg" target="_blank" rel="noopener noreferrer">查看高清 SVG ↗</a></figcaption>
+</figure>
+
+
+原路径的 inverse RoPE 用 FP32 中间计算，然后写回 BF16；量化从 BF16 读入。融合中必须显式保留这个 BF16 cast，再做 absmax 和 FP8 conversion：
+
+~~~text
+baseline: FP32 rotate → BF16 store → BF16 load → quant
+fused:    FP32 rotate → BF16 cast (register-local) → quant
+wrong:    FP32 rotate → directly quant
+~~~
+
+跳过 BF16 舍入，可能改变组内 absmax、量化 scale 或最终 FP8 code。PR 在旋转之后将值转回输入类型 T（这里是 BF16），并由 fused/unfused 共享量化函数实现相同的数值及布局语义。
+
+#### 9.7.3 减少的是什么？不是 FLOPs 或常驻权重
+
+原实现中的 inverse RoPE 是 in-place，且仅处理每个 Head 的 64 维尾部。对 T 个本地 Token 行、H_local 个本地 Head，若忽略缓存命中、事务粒度和频率表访问，消除的独立逆旋转读写对应的逻辑字节量可粗略估算为：
+
+~~~text
+extra logical global-memory traffic ≈ 2 × T × H_local × 64 × 2 bytes
+                                   = 256 × T × H_local bytes
+~~~
+
+这里的 2 表示读与写，另一个 2 表示 BF16 字节数。它不等于实际 HBM 计数；原路径可能由 L2 缓存吸收一部分读写。也不能以全部 512 维 Activation 乘以 4 字节来宣称节省量。融合后仍需读取 Attention output 并写入 FP8 code 和 scale，仍需执行逆旋转、reduction 和 DeepGEMM。主要收益是少一次 Kernel Launch 和逆旋转尾部的全局内存往返，并减少一个独立执行边界。
+
+相关的三类融合需要区分：
+
+| 优化 | 核心目的 |
+| --- | --- |
+| 顺序融合（本 PR） | Producer 的中间值直接在片上交给 Consumer |
+| 横向融合 | 将可独立的小任务合并，减少 launch、改善小任务利用率 |
+| Multi-stream overlap | 调度相互独立的任务并行推进，在真正依赖点汇合 |
+
+它们都不自动产生端到端收益，实际还受 occupancy、寄存器压力、HBM/L2、Graph 以及其他关键路径限制。
+
+#### 9.7.4 如何证明结果等价并且更快？
+
+PR 的 CUDA 实现复用了 `SGLANG_OPT_FP8_WO_A_FUSED_INVROPE`，默认关闭；需满足 FP8 wo_a、UE8M0、CUDA 对应路径、512 维 Head、64 维 RoPE、BF16 输入以及运行时 Graph/已旋转状态等保护条件。不满足则保留原路径。与 [#39957 BF16 wo_a 融合](https://github.com/sgl-project/sglang/pull/39957) 的适用路径互斥；[#37658](https://github.com/sgl-project/sglang/pull/37658) 是相关的 ROCm/aiter 实现，不能把不同 Backend 的收益累加。
+
+| 验收层级 | 实际 PR 证据 |
+| --- | --- |
+| 数值 | 对 strided BF16 输入，比较 FP8 bytes 与 packed scales 完全一致 |
+| Shape | T={0,1,32,100,777,2047,8192,8193}；G={2,16}；D=4096 |
+| Layout | FP8 output 与 scale 的 stride 一致 |
+| Graph | Capture 后更新输入，再 replay，验证结果 |
+| 最终上游 Kernel CI | B200 7/7 通过，Hosted lint 通过 |
+| 历史 Serving A/B | 8×B300，DeepSeek-V4-Pro，TP8/DP8，60k input / 1 output，C16/N160 |
+| 历史结果 | input TPS 101,710 → 103,349（+1.61%）；各轮 median TTFT 的均值 9.600 → 9.452s（−1.54%） |
+
+注意，最后两项来自重构前 aiopt v0.5.21 本地 backport，每个实验臂一次 server startup、三个 seed，不是最终合入代码的独立全模型复测。早期一次 baseline greedy probe 差异也没有定位；后续文本匹配不能证明全模型 logits bitwise 一致。最终版本的 B200 kernel correctness 与 Graph 测试不是 E2E 性能证据。
+
+这就是我面试时应该讲清楚的证据链：**模型结构为什么要求 inverse RoPE → 下游 DeepGEMM 为什么要求 FP8 activation → Fusion 改变哪一段数据流 → 如何保持数值和布局 → 如何在真实硬件上验证。** 更多评测与 Git/CI 管理方法见 [CI/CD 与 Agent 质量门禁](/blog/2026/11/20/from-issue-pr-to-cicd-review/)。
+
+## 10. AI Infra 面试复盘：Attention、MoE 与 Runtime
+
+以下将面试中涉及的模型、算子、压测和正确性问题整理成可直接口述的回答。先给出约 30–60 秒的主答案，再按追问展开；涉及个人实验的结论使用公开记录及其适用边界。
+
+### A. Attention 与算子融合
+
+<details class="hybrid-question" open><summary><strong>01 · 介绍你做的 Inverse RoPE + FP8 Fusion PR。</strong></summary>
+<p><strong>主回答：</strong>我做的是 SGLang #43786，优化 DeepSeek-V4 Attention output 到 wo_a FP8 DeepGEMM 的前处理。V4 的 Shared KV 同时作为 Key 和 Value，512 维中最后 64 维带 RoPE，因此 Attention 输出需要按当前 Query 的位置做逆旋转，把绝对位置旋转变成相对旋转。下游 wo_a 需要 FP8 Activation，所以我把 inverse RoPE 融进 group-wise FP8 quantization，消除中间 BF16 尾部数据的全局内存往返和一次 kernel launch。融合时保留 BF16 rounding boundary、UE8M0 packed scale 与原有 PDL/Graph 契约。历史 B300 60k Prefill 对照 Input TPS 提升约 1.61%，最终上游 B200 kernel CI 7/7 通过；这两组证据属于不同版本。</p>
+<p><strong>追问：</strong>是否融合了 FlashMLA 或 GEMM？没有，主 Attention 和 wo_a GEMM 仍是独立计算，PR 只融合它们之间的前处理。</p></details>
+
+<details class="hybrid-question"><summary><strong>02 · 为什么必须做 Inverse RoPE？普通 RoPE 和它有什么关系？</strong></summary>
+<p><strong>主回答：</strong>普通 Q/K RoPE 通过两侧旋转的内积表达相对位置，V 通常保持不旋转。DeepSeek-V4 共享 K=V，位置旋转也进入 Value 的加权和，因此在输出尾部乘 R(−m)，将各历史位置的 R(n) 转为 R(n−m)，再执行输出投影。它不是完全消除位置信息，也不是普通 Transformer 都有的操作。</p>
+<p><strong>追问：</strong>为什么不能说 V4 等价于 V3？V3 风格 MLA 的独立位置 Key 不参与 Value 加权；V4 的 shared KV 将两者统一，位置分量的输出语义不同。</p></details>
+
+<details class="hybrid-question"><summary><strong>03 · 怎样保证融合算子的精度与性能？</strong></summary>
+<p><strong>主回答：</strong>在现成评测基础设施上固定参考实现、dtype、shape、layout、硬件与 baseline SHA；先跑数值和布局检查，再跑 kernel latency 与真实 Serving A/B。我的 PR 检查 FP8 bytes、packed scales、stride 以及 Graph replay，保留 BF16 rounding。工程上由 Git 管理候选，CI 运行回归，Markdown 记录配置和实验，只有通过约定门禁的候选才进入 Review。</p>
+<p><strong>追问：</strong>为什么不能只看端到端吞吐？局部算子可能不在关键路径；还需检查波动、shape 覆盖、数值、Graph 与是否改变真实 workload。反之 kernel 更快也不能自动证明 E2E 更快。</p></details>
+
+<details class="hybrid-question"><summary><strong>04 · MHA、MQA、GQA、MLA、DSA、CSA、HCA、KDA 分别优化什么？</strong></summary>
+<p><strong>主回答：</strong>MHA/MQA/GQA 改变 KV Head 的共享数量；MLA 改变每 Token 的特征表示；DSA 用 Indexer 选择读取的历史；CSA 先做序列压缩再稀疏选取，HCA 做更高比例压缩后稠密访问；KDA 用固定形状的 Recurrent State 更新历史。这些维度可以组合。DSA 的主 Attention 读取 Top-K 不代表整个 Indexer 或常驻 KV 都是 O(1)；CSA/HCA 在固定压缩率下仍有随长度增长的压缩历史。</p>
+<p><strong>追问：</strong>FlashAttention、FlashMLA、FlashKDA 属于哪个层次？它们是模型机制的硬件 Kernel 实现，不是同一层的模型架构变体。</p></details>
+
+### B. State、并行与容量
+
+<details class="hybrid-question"><summary><strong>05 · MoE 激活的专家更少，是否减少内存或显存？</strong></summary>
+<p><strong>主回答：</strong>先区分 CPU DRAM 和 GPU HBM，再区分 Activated Parameters 与 Activation。固定专家总数、EP/TP 和权重驻留策略，仅改变 Router Top-K，常驻专家权重与固定模型的 KV Cache 不直接减少，但 FFN 中间 Activation、专家计算量、逻辑 dispatch/combine 数据量通常会减少。实际峰值还受预分配、融合、路由、Padding、Graph 影响。常规 GPU 驻留场景下 CPU DRAM 通常没有直接变化；Expert Offload 是例外。</p>
+<p><strong>追问：</strong>PP 和 EP 传的也是 Activation 吗？是，PP 主要传 stage 边界 Hidden State，EP 传按 Router 分发/汇聚的 Token Hidden State；它们不是 PD 迁移的历史 KV。</p></details>
+
+<details class="hybrid-question"><summary><strong>06 · 为什么 DeepSeek 适合 DP Attention + EP？与 TP、DCP 区别是什么？</strong></summary>
+<p><strong>主回答：</strong>MLA 共享 latent 在普通 Attention TP 下可能跨 Rank 重复缓存。DP Attention 将请求分配到不同 Attention Rank，每个 Rank 保存自己请求的历史；MoE 仍采用 EP 分布专家。代价是复制 Attention 权重并通过 EP dispatch/combine 交换 Hidden State。DCP 则切同一请求的历史 Context 并合并局部 Attention 结果。全局 TP 参数并不总等于 Attention 的实际 TP 度，具体拓扑以引擎配置为准。</p>
+<p><strong>追问：</strong>TP、DP-A、EP、DCP 的切分维度？矩阵/Head、请求、专家、同一请求历史，分别核算。</p></details>
+
+<details class="hybrid-question"><summary><strong>07 · PagedAttention 和 RadixAttention 是什么关系？</strong></summary>
+<p><strong>主回答：</strong>PagedAttention 是逻辑 KV 到物理 Block 的分页式存储及访问机制；现代框架将这一契约内化到 Scheduler、KV Manager、Block Table 和 Attention Backend 中，并不只依赖原始论文时代的独立 CUDA Kernel。SGLang Radix Cache 是前缀匹配与复用，和 vLLM APC 的链式 Block Hash 更接近，解决的是不同层次的问题。</p>
+<p><strong>追问：</strong>能不能同时使用？可以，前缀索引找到可复用状态，再由分页分配器管理实际 KV，Attention Kernel 根据 metadata 读取。</p></details>
+
+<details class="hybrid-question"><summary><strong>08 · 为什么 Kimi K3 的容量与并发调优比较复杂？</strong></summary>
+<p><strong>主回答：</strong>KDA Recurrent State 的容量主要随并发增长，而 MLA KV 同时受并发和上下文长度影响。混合状态的静态预算、请求槽位、Graph 和权重驻留共同决定能接纳多少请求，先达到上限的一项限制并发。因此理论上更省长上下文状态，并不保证某个低并发工作点或更大模型的绝对吞吐更好。需要实测 KV/State Pool、running requests、retraction、TPOT 与吞吐，而不是只看架构名称。</p>
+<p><strong>追问：</strong>Spec Verify 拒绝后为何不能仅截断 KV 长度？递推状态是可变的，必须恢复被接受边界的 checkpoint 或执行相应重放。</p></details>
+
+### C. 压测与投机解码
+
+<details class="hybrid-question"><summary><strong>09 · P/D 分离分别怎么压测和调参？</strong></summary>
+<p><strong>主回答：</strong>Prefill 固定 ISL、输出长度尽量短，扫并发、chunk size、并行布局等，观察 Input TPS 和 TTFT 分位数；当吞吐趋于饱和而排队或执行延迟陡增时，就到达需要关注的工作点。Decode 则固定上下文分布和目标 OSL，扫实际 running batch、Graph bucket、投机深度、Kernel 与通信，观察 Output TPS、TPOT、显存和失败率。在 SLO 下选 Goodput 最优点，而不是单独追求最大并发；P/D 实际配比还取决于输入/输出负载与传输开销。</p>
+<p><strong>追问：</strong>CUDA Graph 为什么仍要提？它通常是已开启的基线优化，但 capture shape、padding、workspace 和 fallback 都会影响容量和收益。</p></details>
+
+<details class="hybrid-question"><summary><strong>10 · MTP、EAGLE、DFlash、DSpark、N-gram 的区别和加速条件？</strong></summary>
+<p><strong>主回答：</strong>它们共享 Draft–Verify–Commit，但 Draft 机制不同：MTP 可利用模型内置预测模块做条件多步预测；EAGLE 利用 Target 特征进行 AR/树状预测；DFlash 一次 block forward 并行预测；DSpark 使用并行 Backbone 和轻量顺序 Markov Head，并结合置信度和硬件感知预算；N-gram 则直接匹配历史 Token，不需要额外神经 Draft。收益取决于每轮有效提交 Token 与真实 Draft、Verify、Runtime 成本的比值，不能只比较接受率。高并发时 Verify 可能使计算、通信或显存成为新的瓶颈。</p>
+<p><strong>追问：</strong>为什么投机解码影响 Attention Kernel？一次 Verify 有多个 Query 位置，可能走 Extend 路径，改变算术强度、Activation 和 EP dispatch 规模。完整原理与训练见 <a href="/blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/">投机解码全景</a>。</p></details>
+
+<details class="hybrid-question"><summary><strong>11 · 同一个模型在 Hopper 和 Blackwell 上为什么可能差距很大？</strong></summary>
+<p><strong>主回答：</strong>比较的不只是纸面 FLOPs，还要核对 HBM 容量/带宽、Tensor Core 精度支持、低精度 scale 格式、Attention/GEMM Kernel 覆盖、通信与 Runtime。新架构专用路径可能需要旧架构独立实现或 fallback；不能说 Hopper 完全不支持 FP8。压测时固定模型、负载和拓扑，分别记录实际 backend、kernel 路径与容量上限，再做公平性能归因。</p>
+<p><strong>追问：</strong>为什么我的融合 PR 主要针对 Blackwell 路径？它针对 CUDA UE8M0 FP8 wo_a 的特定数据格式与 Kernel；Hopper FP32 scale 路径和其他 Backend 需独立适配与验证。</p></details>
+
+<details class="hybrid-question"><summary><strong>12 · MiniCPM-o 的 DSpark 训推为什么最终实时路径没用？</strong></summary>
+<p><strong>主回答：</strong>我冻结 Qwen3-8B LLM Backbone，从多层 Target Hidden States 建立离线 Teacher Cache，然后用 B300 八卡 DP 适配 DSpark Draft。独立文本评测改善了接受长度，Ascend 独立生成也有加速。但全双工 Omni 还包含 Encoder、Talker 和音频生成等组件，短 Chunk 不能充分摊销 Draft/Verify，实时输出出现碎片化，最终未将 DSpark 晋升到实时 Thinker 路径。具体同步/状态问题仍是待验证假设，不能直接把退化归结为训练精度差。轻量 N-gram 不需要神经 Draft，但最终配置以项目记录为准。</p>
+<p><strong>追问：</strong>哪部分数据最耗时？离线 Teacher Forward/Rollout 与 Hidden 提取、写入 Cache 的整个准备环节耗时显著；不要在没有独立计时的情况下把耗时全部归到某个子步骤。详见 <a href="/blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/">投机解码训推案例</a>。</p></details>
+
+面试复述统一顺序：**定义与架构原因 → Tensor Shape / 数据流 → 性能或容量瓶颈 → 自己的验证证据 → 适用范围与尚未验证的部分。** 不需要手算每一轮 benchmark，但需要知道现有评测实际验证了什么。
+
 ## 参考阅读
 
 > **阅读说明：**如果 GitHub Pages 在当前网络下暂时打不开，可以直接阅读这篇文章的 [GitHub Markdown 原文](https://github.com/Phoenix3334/Phoenix3334.github.io/blob/main/_posts/2026-11-19-attention-from-gqa-to-kimi-k31.md)。
@@ -930,3 +1129,8 @@ Runtime：决定多设备怎样协同
 - [FlashMLA · DeepSeek 官方 MLA / DSA Kernel](https://github.com/deepseek-ai/FlashMLA) · [Ascend 950 Kernel 技术报告](https://github.com/deepseek-ai/FlashMLA/blob/main/docs/20260930-ascend-prefill-deep-dive-zh.md)
 - [FlashKDA · Kimi Delta Attention Kernel](https://github.com/MoonshotAI/FlashKDA) · [FlashKDA v1 技术报告](https://github.com/MoonshotAI/FlashKDA/blob/master/docs/20260420-flashkda-v1-deep-dive.md)
 - [FlashKDA · flash-linear-attention Backend Integration](https://github.com/fla-org/flash-linear-attention/pull/852)
+
+- [DeepSeek-V4 模型实现说明：Shared KV、Partial/Inverse RoPE、Grouped Projection](https://huggingface.co/docs/transformers/v5.12.0/model_doc/deepseek_v4)
+- [vLLM grouped wo_a API](https://docs.vllm.ai/en/latest/api/vllm/models/deepseek_v4/common/grouped_wo_a/)
+- [vLLM 小课堂：DeepSeek V4 Internals（C4A Decode 与融合）](https://princepride.github.io/live-streaming-tools/vllm_deepseek_v4_internals/final/blog/)
+- [本人 SGLang PR #43786：Inverse RoPE + FP8 wo_a Quantization](https://github.com/sgl-project/sglang/pull/43786)
