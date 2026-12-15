@@ -8,6 +8,47 @@ summary: "从 SGLang 开源协作、GPU CI 与 Agent 门禁，到 DVC、Argo、K
 tags: [AI-Infra, CI-CD, SGLang, Testing, Agent, GPU, MLOps]
 ---
 
+<!-- infra-review-start -->
+<details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 5 个问题（点击展开）</summary>
+<div style="padding-top:8px">
+<p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>昨天面试 · 算子评测</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · 如何评判一个算子开发结果的精度和性能？</strong></summary>
+<p><strong>参考回答：</strong>先回答 evaluator，而非仅 CI：锁定可信 reference、shape/dtype/layout、容差、边界输入；对照 kernel latency、带宽/FLOPs 与 profile；最后真实 serving A/B，验证分布式、Graph、稳定性与 SLO。复用现有 benchmark 不等于不需要理解裁判。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/cicd-test-evidence-layers.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/cicd-test-evidence-layers.svg" width="100%" alt="复习示意图：cicd-test-evidence-layers" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · 你在 #43786 怎么做精度和性能验证？</strong></summary>
+<p><strong>参考回答：</strong>保留 BF16 rounding 与 UE8M0 scale 布局，检查 FP8 byte、packed scale、stride，覆盖 8 种 T、2 种 G，graph replay 更新输入。最终 B200 CI 7/7；历史 B300 backport 60K/C16 input TPS +1.61%，TTFT −1.54%，最终重构未重新实测完整服务。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/dsv4-inverse-rope-fp8-fusion.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/dsv4-inverse-rope-fp8-fusion.svg" width="100%" alt="复习示意图：dsv4-inverse-rope-fp8-fusion" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · 怎么让 Git、Benchmark 和 Markdown 成为 Agent 优化流程？</strong></summary>
+<p><strong>参考回答：</strong>固定 evaluator 与设备预算，Git 隔离候选、父代与 baseline；真实设备上 build→correctness→重复 benchmark，保存 raw log/JSON，Markdown 记录假设、结果和失败原因。按预设门禁 KEEP/DISCARD/FAIL/INCONCLUSIVE；最终由独立 CI 与人工 Review 决定合入。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/cannbot-kernel-search-harness.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/cannbot-kernel-search-harness.svg" width="100%" alt="复习示意图：cannbot-kernel-search-harness" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>CI/CD 与工程正确性</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>04 · 为什么 mock/一次绿色测试不够？</strong></summary>
+<p><strong>参考回答：</strong>CPU unit test 适合状态机与边界；CUDA/NPU、stream 生命周期、collective、Graph 需要真实设备回归。固定失败触发条件、最小复现、对照补丁与重复运行，避免把无 fault 的不匹配 workload 当充分证据。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/cicd-issue-pr-review-overview.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/cicd-issue-pr-review-overview.svg" width="100%" alt="复习示意图：cicd-issue-pr-review-overview" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>05 · Model CI/CD 和 System CI/CD、Agent Harness 的区别？</strong></summary>
+<p><strong>参考回答：</strong>Model CI/CD 产物是 checkpoint/模型权重，验证质量与服务兼容；System CI/CD 产物是 patch/二进制/镜像，验证数值、分布式、稳定性与性能；Harness 搜索候选但不能替代独立 gate。三者共享版本、GPU、评测及日志基础设施。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/cicd-model-system-agent-pipelines.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/cicd-model-system-agent-pipelines.svg" width="100%" alt="复习示意图：cicd-model-system-agent-pipelines" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+</div>
+</details>
+</div>
+</details>
+<!-- infra-review-end -->
+
+
 AI Coding 让代码生成越来越快，但在训练与推理系统中，一段代码能够编译、通过单测，并不意味着它在真实 GPU 上正确，更不意味着它能提高端到端吞吐。
 
 参与 SGLang 的开源贡献后，我逐渐意识到：从 Issue、PR、CI、Review 到版本发布，真正贯穿始终的是一条**可复现、可追踪、可验收的证据链**。当多个 Agent 同时生成算子优化方案时，这条链路的重要性进一步上升。
