@@ -10,6 +10,57 @@ tags: [Speculative-Decoding, MTP, EAGLE, DFlash, DSpark, SGLang, AI-Infra]
 permalink: /blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/
 ---
 
+<!-- infra-review-start -->
+<details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 7 个问题（点击展开）</summary>
+<div style="padding-top:8px">
+<p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>算法与执行</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · 投机解码是不是一定需要独立小模型？</strong></summary>
+<p><strong>参考回答：</strong>不是。共同机制是 Draft→Target Verify→Commit/Rollback。N-gram/Suffix 检索历史；LayerSkip 用浅层；MTP 利用原生/附加预测模块；Medusa 多头；EAGLE、DFlash、DSpark 等使用特征条件 draft。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/speculative-draft-taxonomy.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-draft-taxonomy.svg" width="100%" alt="复习示意图：speculative-draft-taxonomy" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · MTP、EAGLE、DFlash、DSpark 的区别？</strong></summary>
+<p><strong>参考回答：</strong>DeepSeek 风格 MTP 显式使用前一 token 与 hidden，通常条件串行；EAGLE 用 target 特征 AR/树状预测；DFlash block diffusion 并行；DSpark 并行 backbone + 轻量顺序 Markov head，并结合 confidence 与 SPS。MTP 模块数不等于运行时 K。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/speculative-draft-taxonomy.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-draft-taxonomy.svg" width="100%" alt="复习示意图：speculative-draft-taxonomy" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · Target 怎么验证候选，为什么保持分布？</strong></summary>
+<p><strong>参考回答：</strong>Greedy 验证连续匹配前缀，首个拒绝处修正，后缀无效。经典随机采样以 min(1,p/q) 接受，拒绝后从归一化 max(0,p−q) 采样。正确实现保持目标分布，不代表同种子逐 token 一样。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/speculative-verify-commit.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-verify-commit.svg" width="100%" alt="复习示意图：speculative-verify-commit" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>04 · N-gram 与 Radix Cache 有什么区别？</strong></summary>
+<p><strong>参考回答：</strong>N-gram 匹配当前末尾与历史片段，取后续 token 作 draft，需要验证；Radix Cache 复用已计算前缀 KV。N 是匹配长度，不等于预测 K；没有匹配就回退。</p>
+
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>Runtime 与实际训推</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>05 · 为什么接受率高不一定快？</strong></summary>
+<p><strong>参考回答：</strong>单请求近似 speedup=E[A]×T_AR/(T_draft+T_verify+T_runtime)。高并发 verify 增大 query 行数、GEMM 和 EP 负担，draft 也占显存。关注真实提交 token、关键路径、SLO Goodput。</p>
+
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>06 · 为什么 MiniCPM-o 的 DSpark 独立推理有效、全双工没采用？</strong></summary>
+<p><strong>参考回答：</strong>冻结 Qwen3-8B target，离线抽取多层 hidden，B300 DP8 训练；独立文本接受长度改善，910C 独立文本 k2 约 1.87×。实时短 chunk 难摊销额外成本，输出碎片化，core RTF 反而恶化。状态同步是待验证假设，不是已经定位根因。最终实时配置未启用 Thinker DSpark。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/speculative-minicpm-training-serving.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-minicpm-training-serving.svg" width="100%" alt="复习示意图：speculative-minicpm-training-serving" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>07 · Hybrid Attention 怎样回滚？ReaDy 又是什么？</strong></summary>
+<p><strong>参考回答：</strong>KV 可按有效位置丢弃未接受后缀，KDA/GDN 的原地递推 state 必须恢复接受边界或重放。ReaDy 利用 target recurrent state 增强 draft 信息；它不是现成生产 backend 支持的证明。</p>
+
+</details>
+</div>
+</details>
+</div>
+</details>
+<!-- infra-review-end -->
+
+
 <div class="focus-lead">
   <p>投机解码并不是小模型替代大模型，也不是所有未来 Token 都在一轮中被无条件生成。它是<strong>低成本提出候选、目标模型验证、提交有效前缀，并维护运行时状态一致性</strong>的一套执行机制。</p>
 </div>
