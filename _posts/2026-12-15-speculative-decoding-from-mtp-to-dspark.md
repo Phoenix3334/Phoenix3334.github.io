@@ -1,0 +1,373 @@
+---
+layout: post
+longform: true
+editorial_focus: true
+title: "投机解码全景：从 N-gram、MTP、EAGLE 到 DFlash、DSpark 与 ReaDy"
+date: 2026-12-15 10:00:00 +0800
+lang: zh-CN
+summary: "从自回归瓶颈、无损接受与验证机制出发，系统整理检索式、自投机、原生多 Token 预测、特征条件 Draft、并行与半自回归 Draft，并结合 SGLang SPS、Kimi Hybrid State 与 MiniCPM-o 的训练部署案例，讨论真实硬件上的收益和正确性边界。"
+tags: [Speculative-Decoding, MTP, EAGLE, DFlash, DSpark, SGLang, AI-Infra]
+permalink: /blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/
+---
+
+<div class="focus-lead">
+  <p>投机解码并不是小模型替代大模型，也不是所有未来 Token 都在一轮中被无条件生成。它是<strong>低成本提出候选、目标模型验证、提交有效前缀，并维护运行时状态一致性</strong>的一套执行机制。</p>
+</div>
+<nav class="focus-jumps" aria-label="快速跳转">
+  <a href="#part-i">基本原理</a><a href="#part-ii">算法路线</a><a href="#part-iii">Draft 训练</a><a href="#part-iv">Runtime 与硬件</a><a href="#part-v">项目案例与压测</a>
+</nav>
+
+本文是对已有 [DSpark SPS 与 CUDA Kernel 竞态排障](/blog/2026/11/24/dspark-sps-runtime-correctness/) 的补充，而不是替代。上一篇重点在实际故障和 Correctness；这里先把不同投机解码方法放入统一的模型、训练、运行时和性能体系。文中示例除特别注明外均为分析模型，非实测；框架支持随版本、模型与后端变化，不能从论文直接推导部署兼容性。
+
+<div class="focus-kicker">01 / DRAFT AND VERIFY</div>
+<h2 id="part-i" class="focus-chapter">为什么普通 Decode 慢，投机解码却可以并行？</h2>
+
+### 1. 自回归的串行依赖
+
+普通 Decoder-only LLM 对已知前缀 x₁…xₜ 计算下一个 Token 的条件分布。第 t+2 个位置要依赖第 t+1 个位置，因此不能把多个未知 Token 当作相互独立的分类任务。低并发 Decode 中，每轮可能为很少的 Token 读取大量权重及历史 KV，算力常未充分利用。高并发和长上下文则可能分别受 GEMM、Attention 或通信限制，不能一概说 Decode 永远是 Memory-bound。
+
+Prefill 与 Verify 看起来相似：输入已经给定，可以在因果 Mask 下并行计算多个位置。投机解码先猜出一个候选序列，再把这个序列作为已知输入给 Target 计算条件分布。这不会消除真实生成序列的因果约束，但可减少串行执行完整 Target Forward 的次数。
+
+<figure class="technical-figure">
+  <a href="/assets/posts/speculative-verify-commit.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-verify-commit.svg" width="100%" alt="Draft 候选、Target 验证、首个拒绝边界、提交及状态维护" loading="lazy" decoding="async"></a>
+  <figcaption>图 1 · Greedy 验证示意，第三个候选被拒绝，后续候选失效；不是实际 Token Trace。<a href="/assets/posts/speculative-verify-commit.svg" target="_blank" rel="noopener noreferrer">查看高清图 ↗</a></figcaption>
+</figure>
+
+### 2. Greedy 验证与无损随机采样
+
+假设 Draft 提出 K 个候选。Target 一次计算对应位置的条件分布，Greedy 模式从第一个候选开始依次检查；首个不一致位置由 Target 修正，后续候选不再有效。若全部接受，常见算法还会从最后一个位置的 Target 分布产生 bonus token。Anchor、已提交 Token 与 Query 的计数因实现而异。
+
+随机采样不能只看 Argmax。[Leviathan et al. (ICML 2023)](https://proceedings.mlr.press/v202/leviathan23a.html) 的经典无损投机采样算法，在相同前缀条件下，设目标分布为 p、Draft 提议分布为 q，对 y ~ q：
+
+~~~text
+accept_prob(y) = min(1, p(y) / q(y))
+reject 后的修正分布 r(v) = max(0, p(v) - q(v)) / Σ_v max(0, p(v) - q(v))
+~~~
+
+接受贡献为 min(p(v),q(v))，拒绝后补足剩余概率质量，因此最终分布为 p。单位置接受概率为 Σ min(p,q) = 1 - TV(p,q)，这也解释了为什么 Draft 的训练目标要尽可能贴近 Target 的生成分布，而不只是提高一般语言建模准确率。
+
+**无损是关于目标分布的保证，不是任何实现、任何配置下都能逐 Token 完全一致。** Greedy 在正确实现及数值行为一致时应保持结果一致；随机采样即使分布相同，相同随机种子也未必生成相同序列。启用近似接受策略、量化、不同 Sampling Processor、浮点误差或错误状态提交时，需单独验证正确性。对确定性检索候选、树状候选和并行 Draft，还需要与实际提议分布或验证规则匹配，不能机械套用独立 AR Draft 的公式。
+
+### 3. 为什么 Acceptance Rate 不等于 Speedup？
+
+约定：
+
+- K：额外候选 Token 数，不包含 Anchor。
+- L：本轮实际接受的候选数。
+- A：本轮实际提交的 Token 数；经典线性验证在没有 EOS、长度限制等截断时 A=L+1。
+- AR = 总接受候选数 / 总提议候选数。
+- AL：平均接受长度。不同实现可能包含或不包含 Target 修正/bonus token，比较前必须确认口径。
+
+设第 j 个候选在前 j−1 个均接受的条件下被接受的概率为 cⱼ，则：
+
+~~~text
+P(L ≥ j) = c₁ c₂ ... cⱼ
+E[A] = 1 + Σ_{j=1..K} P(L ≥ j)
+~~~
+
+若条件接受概率都等于 0.75，K=7 时，预计提交约 3.60 Token，而不是 7×0.75+1。连续前缀接受使远端候选的有效收益衰减。
+
+单请求简化模型：
+
+~~~text
+Speedup ≈ E[A] × T_AR / (T_draft + T_verify + T_runtime)
+~~~
+
+其中 T_AR 是关闭投机解码后的单步耗时。假设 10ms、期望提交 3.60 Token，而 Draft、Verify 和 Runtime 总耗时 14.5ms，则预计加速约 2.49×。如果总成本增加到 40ms，则约 0.90×。这些是示例，不是某个模型实测。多请求异步服务应以实际总提交 Token / wall-clock time 为准；有重叠时应使用真实关键路径耗时，避免重复相加。
+
+<div class="focus-kicker">02 / DRAFT TAXONOMY</div>
+<h2 id="part-ii" class="focus-chapter">完整技术路线：不是每种投机解码都需要小模型</h2>
+
+<figure class="technical-figure">
+  <a href="/assets/posts/speculative-draft-taxonomy.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-draft-taxonomy.svg" width="100%" alt="检索、自投机、预测头、独立网络、并行与半自回归 Draft 的分类" loading="lazy" decoding="async"></a>
+  <figcaption>图 2 · 先问候选从哪里来，再问候选如何生成。分类并非互斥，也不是固定的优劣排名。<a href="/assets/posts/speculative-draft-taxonomy.svg" target="_blank" rel="noopener noreferrer">查看高清图 ↗</a></figcaption>
+</figure>
+
+| 方法 | 候选来源 | 典型生成方式 | 额外开销与边界 |
+| --- | --- | --- | --- |
+| N-gram | 当前请求历史 | Token 序列匹配 | 无额外神经网络；依赖重复 |
+| SuffixDecoding | 当前/历史请求后缀索引 | 检索及自适应候选 | 索引内存、生命周期及隔离 |
+| Lookahead | Target 自身的 Jacobi 迭代 | 并行更新与验证 | 不需辅助模型，但有额外 Target 计算 |
+| LayerSkip | Target 浅层 | 自回归 early exit | 需要适合提前退出的模型 |
+| Blockwise Parallel | 多位置预测 | 并行预测与回退 | 依赖具体预测器与评分模型 |
+| Medusa | Target Hidden + 多预测头 | 并行与 Tree Verify | 多头训练及树验证开销 |
+| MTP | 模型内置或附加预测模块 | DeepSeek 风格为条件串行 | 模块数不等于运行时 K |
+| Standalone Draft | 独立小模型 | 逐 Token AR | 权重、Draft KV、串行 Forward |
+| EAGLE / EAGLE-2 / EAGLE-3 | Target 特征 | AR / Tree Draft | 特征契约与树预算 |
+| P-EAGLE | Target 特征 | 并行 Draft | 块内依赖及预测质量 |
+| DFlash | Target 特征 + mask block | Block diffusion 并行 Draft | 特征投影、Draft KV、块长 |
+| DSpark | 并行 Backbone + Markov Head | 半自回归 | Confidence 校准、验证调度 |
+| ReaDy | Hidden + HLA Recurrent State | 状态增强半自回归 | State reader、状态读取与同步 |
+
+### 4. N-gram、SuffixDecoding、Lookahead：无需额外神经网络
+
+N-gram 在已有 Token 序列中查找与当前末尾相匹配的片段，并取历史片段后面的 Token 作为候选。例：
+
+~~~text
+History: ... GPU has high memory bandwidth ...
+Current: ... another GPU has
+Match:       GPU has
+Draft:       high memory bandwidth
+~~~
+
+N 是匹配长度，K 是预测的候选长度，两者不是同一参数。找不到匹配时应回到正常 Decode；找到匹配也必须由 Target 验证。实际成本包括 CPU/GPU 检索、索引更新、数据搬运和验证。代码编辑、模板、工具调用或重复文本可能受益，不代表自由创作也有高接受率。
+
+[SuffixDecoding](https://suffix-decoding.github.io/) 将这种思路扩展到后缀索引，可以利用当前及先前请求的重复序列，自适应决定候选长度与分支。它与 RadixAttention 的区别很重要：Radix Cache 查找过去已计算的前缀 KV，Suffix 查找可能的未来 Token。前者优化 Prefill，后者优化 Decode，二者可以共存。跨请求索引还须遵守租户隔离、数据保留与内存预算。
+
+[Lookahead Decoding (ICML 2024)](https://proceedings.mlr.press/v235/fu24a.html) 则借助 Target 的并行 Jacobi 更新产生和积累候选 N-gram，在同一模型执行中安排预测与验证。它不需要独立 Draft 网络或外部检索库，但增加了 Target 计算，收益取决于可用算力和验证效率。它和纯历史检索不是同一算法。
+
+### 5. 主模型自己 Draft：LayerSkip、Medusa 和 MTP
+
+[LayerSkip](https://arxiv.org/abs/2404.16710) 将浅层作为 Early Exit Draft，使用剩余层验证并修正，并尽可能复用已经计算的中间结果。专门的 Layer Dropout 与 Early Exit 训练使中间层输出具备预测能力。任意原始模型直接截断若干层并不能保证候选质量。
+
+[Medusa](https://arxiv.org/abs/2401.10774) 通过额外的并行预测头，从同一 Target Hidden State 预测不同的未来位置，可构造 Tree Attention 候选。经典独立预测头不显式以刚采样的前一未来 Token 为条件，因此远端预测的条件依赖相对弱。Medusa 头可以后训练添加，某些验证策略是近似的，不能把整个方法无条件称为严格分布无损。
+
+MTP（Multi-Token Prediction）首先是一类训练目标，随后也可以为推理提供 Draft。早期 [Blockwise Parallel Decoding (2018)](https://proceedings.neurips.cc/paper_files/paper/2018/hash/c4127b9194fe8562c64dc0f5bf2c93bc-Abstract.html) 已探索多位置并行预测和回退；[DeepSeek-V3 Technical Report](https://arxiv.org/abs/2412.19437) 采用的是具有显式顺序依赖的 MTP 模块，而不是简单复制多个相互独立的 LM Head。
+
+~~~text
+h_t = Target Backbone(x_1 ... x_t)             [B,H]
+x_{t+1} = sample(Shared Head(h_t))
+e_{t+1} = Embedding(x_{t+1})                   [B,H]
+
+MTP input = concat(RMSNorm(h_t), RMSNorm(e_{t+1}))  [B,2H]
+z = Linear(MTP input)                         [B,H]
+h'_t = MTP Transformer Block(z)                [B,H]
+p_{t+2} = Shared Output Head(h'_t)              [B,V]
+~~~
+
+这是单位置推理的概念 Shape；训练中各位置可以并行执行 Teacher Forcing，Transformer Block 仍有自身的序列/位置与状态约束。主模型监督 xₜ₊₁，MTP 额外监督更远位置；通常将附加 Loss 加权与原始 NTP Loss 共同优化。推理时可不使用该模块，或者将其作为 Drafter。已训练 MTP 模块的数量、运行时递归步数、实际候选长度、每轮提交 Token 数是四个不同的概念。某些 Runtime 可递归复用一个 MTP 模块，但是否支持及是否有收益需要检查 checkpoint 和实现。
+
+MTP 与 Medusa 的关键区别，不是“都有多个头”，而是 DeepSeek 风格 MTP 在每一步显式结合前一 Token 和 Hidden State，Medusa 经典预测头则并行读取同一状态。
+
+### 6. 独立 Draft 与 EAGLE 系列：从 Token 到特征条件预测
+
+经典 Standalone 方案利用独立的小语言模型逐步生成 K 个候选，通常需要兼容 Tokenizer/Vocabulary（不同 Tokenizer 的实现需要额外对齐）。独立 Drafter 可能有独立 KV、Embedding、LM Head 和权重搬运；优势是可单独训练、部署和选择模型。
+
+EAGLE 将 Target 已有的高层 Hidden Feature 引入 Drafter，降低从 Token 序列重新建模的成本。EAGLE-2 动态构建更有价值的候选树；[EAGLE-3](https://arxiv.org/abs/2503.01840) 使用融合的多层特征、直接 Token 预测与 training-time test，减少训练和推理分布差异，不再要求下一步特征必须拟合 Target 高层特征。虽然候选树同一深度的节点可并行，沿同一路径的 Draft 仍有串行依赖。
+
+Tree Verify 的核心是 Mask 只允许候选节点读取自己的祖先路径及真实前缀，不能读取兄弟分支的未来信息；运行时需要构建 Tree Position、Parent、KV Slot 和最终接受路径的映射。树节点数量与最深预测长度不相等。
+
+### 7. P-EAGLE、DFlash：并行生成整个 Block
+
+P-EAGLE 是 EAGLE 系列的并行 Draft 思路；[vLLM 的并行 Draft 综述](https://vllm-project.github.io/2026/07/28/speculators-parallel-drafting.html) 将其与 DFlash、DSpark 一起比较。经典自回归 Drafter 要执行多轮 Forward；并行 Drafter 希望用一次重型 Forward 产生多个未来位置的候选。
+
+[DFlash](https://arxiv.org/abs/2602.06036) 使用轻量 Block Diffusion Drafter，结合 Target 辅助特征与待预测块的 Mask Token，一次生成多个候选位置。SGLang 的相关工程实践使用 Target 特征投影/KV injection，并维护 Draft 侧的上下文访问。并行生成不等于 Target 被换成 diffusion 模型，也不意味着无需 Target Verify。
+
+~~~text
+Target auxiliary hidden features → projection / context KV
+                                  ↘
+anchor + masked positions → lightweight block drafter
+                                  ↓
+                  logits at candidate positions
+                                  ↓
+                       target verification
+~~~
+
+DFlash 的 Block Size 与 Anchor 计数因具体实现而异。一次 Block Forward 降低了顺序 Draft 成本，但块内采样出的实际 Token 未必能及时反馈给同一轮后续位置，这正是半自回归路线试图改善的地方。参考 [SGLang DFlash / Spec V2](https://www.lmsys.org/blog/2026-06-15-next-generation-speculative-decoding-dflash-v2/)。
+
+### 8. DSpark：半自回归与硬件感知
+
+[DSpark](https://arxiv.org/abs/2607.05147) 不是完全串行，也不是完全并行。它将成本较高的 Backbone 并行运行，得到各位置基础 Logits，再由轻量 Markov Head 按前一个采样 Token 修正下一位置：
+
+~~~text
+parallel backbone → base logits g_1, g_2, ... g_K
+y_1 = sample(g_1 + correction(previous_token))
+y_2 = sample(g_2 + correction(y_1))
+...
+~~~
+
+该伪代码仅表示依赖关系，具体 Head、Anchor、温度和张量布局由模型实现决定。真正有创新价值的是将重型计算与廉价顺序条件拆开，使候选质量与 Draft latency 可以同时优化。
+
+Confidence Head 预测每个位置的条件接受概率，累乘得到前缀存活概率。SPS（Steps Per Second）则建模不同验证规模下的硬件 step rate；目标是让有限的 Target Verify 预算获得更多期望提交 Token。
+
+~~~text
+R: 活跃请求数
+l_i: 第 i 个请求额外候选验证数
+V = R + Σ_i l_i                  # 简化的验证位置总数
+tau = R + Σ_i Σ_{j=1..l_i} P(L_i ≥ j)
+objective ≈ tau × SPS(V)
+~~~
+
+Ragged Verify 可以为不同请求选择不同长度，比统一固定 K 更灵活；实际还受到 Graph Bucket、Padding、GPU/NPU 架构、并行拓扑、调度时序与通信的约束。详细 SPS profiler、真实故障与 Kernel Correctness 见 [DSpark 专题](/blog/2026/11/24/dspark-sps-runtime-correctness/)。
+
+### 9. ReaDy：从 Hidden State 到 Recurrent State
+
+[ReaDy](https://arxiv.org/abs/2610.20503) / [StartLuxLabs/ReaDy](https://github.com/StartLuxLabs/ReaDy) 面向 Hybrid Linear Attention（HLA）模型，在 DSpark 风格的并行 Backbone 和顺序预测头基础上，用轻量 reader 从 Target 的 Recurrent State 中为不同位置获取动态上下文。其两阶段适配涉及 reader 与 Drafter 的训练。
+
+这里的 Recurrent State 不是每 Token Hidden State 的另一种名字，而是 KDA/GDN 等递推层保留的历史状态。它的固定形状状态具有不同的存储、读写与恢复语义；让 Draft 使用这些状态可能提高预测质量，但也引入数据读取、跨 Rank 布局与一致性成本。不能由论文设计直接断言已经支持 Kimi K3 的所有生产 Backend，也不能认为状态增强的额外访存必然划算。相关内存模型见 [Attention 专题](/blog/2026/11/19/attention-from-gqa-to-kimi-k31/) 和 [Hybrid Runtime State Transfer](/blog/2026/12/07/hybrid-runtime-state-transfer/)。
+
+<div class="focus-kicker">03 / TRAINING AND DATA</div>
+<h2 id="part-iii" class="focus-chapter">Draft 是怎么训练出来的？</h2>
+
+### 10. Draft 训练不同于给 Target 做 SFT
+
+MTP 可在 Target 原始训练中联合优化；独立 Draft 或特征条件 Draft 可以冻结 Target，训练小模型或附加模块。N-gram、Suffix 不需要神经网络训练，LayerSkip 则需要支持提前退出的权重。模型结构、训练目标、候选生成策略和验证方式是不同的研究维度。
+
+[DistillSpec](https://arxiv.org/abs/2310.08461) 通过知识蒸馏让 Drafter 更贴近 Target 分布，以提高接受效率。具体训练可能采用 CE、KL/其他蒸馏损失、对不同位置加权、Markov Head Loss 或 Confidence Loss；不能给所有方法套用相同的损失函数。
+
+| 工具体系 | 角色 |
+| --- | --- |
+| [SpecForge](https://github.com/sgl-project/SpecForge) | Draft 训练框架，支持多种策略与特征采集方式 |
+| [DeepSpec](https://github.com/deepseek-ai/DeepSpec) | DeepSeek 的 Draft 训练、适配与评测工具及相关权重 |
+| [TorchSpec](https://github.com/lightseekorg/torchspec) | PyTorch-native Draft 训练基础设施 |
+| [AngelSpec](https://github.com/Tencent/AngelSpec) | 多架构 Draft 训练与分离式流水线 |
+| [ASpec](https://github.com/inclusionAI/ASpec) | 高吞吐 Draft 训练框架 |
+
+这些是训练基础设施，不是与 DFlash、DSpark 同层次的 Draft 算法。具体兼容矩阵以对应版本和模型配置为准。
+
+### 11. Online Teacher vs Offline Teacher Feature Cache
+
+| | Online / coupled | Offline feature cache |
+| --- | --- | --- |
+| Target 特征 | 训练时生成 | 预先抽取并持久化 |
+| 数据复用 | 通常需要重新前向或服务化缓存 | 同一特征契约下可反复读取 |
+| 成本 | Teacher GPU 计算与调度 | 存储容量、D2H 和数据读取 |
+| 适用 | 数据动态变化、在线蒸馏 | 固定 Target / 数据下快速迭代 |
+| 约束 | Teacher/Student 资源匹配 | 版本、层号、Tokenizer、位置与格式一致 |
+
+若取 L_f 层 Hidden，每层 H 维、每个元素 b 字节、总 token 数 N：
+
+~~~text
+feature bytes = N × L_f × H × b
+~~~
+
+例如 5 层 × 4096 × BF16 对应每 Token 40 KiB；约 214.5 万 Token 的纯特征约 81.8 GiB。实际缓存还包含 Token、位置、Rollout、其他训练字段与存储开销。这里的 Hidden 是模型中间 Activation 被持久化后的训练数据，不是 Attention KV Cache。
+
+训练数据质量要结合 Target 的真实生成分布、应用任务与位置难度。离线 AL/AR 改善只是候选质量指标，最终还需要实际推理端口、精度与设备性能回归。
+
+<div class="focus-kicker">04 / RUNTIME AND HARDWARE</div>
+<h2 id="part-iv" class="focus-chapter">为什么投机解码最终是一个 Runtime 问题？</h2>
+
+### 12. 从 B×S×H 到 Verify 的 Token Layout
+
+B 是活跃请求数，S 是每请求输入长度，H 是 Hidden Size。未分块的等长 Prefill 约处理 B×S 个位置；普通 AR Decode 约处理 B 个位置；简单线性投机验证若包含每请求一个 Anchor 与 K 个额外位置，则约 B×(K+1) 个位置；Ragged 约 B+Σ K_i；树状布局按真实候选节点计数。具体实现可能使用不同的 Anchor-first 计数、缓存边界及 Graph Padding。
+
+这会同时改变 GEMM 的 M 维度、Activation 容量、MoE Router、专家 Dispatch/Combine 数据量、Attention Query 长度和工作区预算。因此发生在 Decode 阶段的 Target Verify 可能调用 Extend/Prefill 型 Attention Kernel，并不是只重复运行普通单 Token Decode。
+
+| 模块 | 投机路径额外契约 |
+| --- | --- |
+| Scheduler | 请求各自的候选长度、EOS、Token Budget、并发 |
+| CUDA / ACL Graph | Bucket、有效长度、预分配 buffer、metadata 刷新及 fallback |
+| Target KV | 临时位置、提交边界、无效页回收 |
+| Draft KV / Feature Cache | 新接受状态与下轮预测同步 |
+| Recurrent State | 不能仅截断长度；恢复正确 checkpoint 或 replay |
+| MoE / EP | Verify Token 规模、Rank 容量、All-to-All、Padding |
+| TP / DP-A / DCP | 同一并行组的计划一致性、历史分片与元数据 |
+| PP / PD | Hidden / KV / Hybrid State 传输、首轮 Draft 初始化 |
+| Omni | Token、Hidden、position、控制标识、语音 chunk 的一致提交 |
+
+普通 KV 可通过逻辑有效长度和分配器管理拒绝的后缀；KDA/GDN 的 Recurrent State 会被后续输入原地更新，不能仅改变 token count 就恢复历史。实际实现可使用中间状态 checkpoint、临时状态、接受边界选择或 replay。Prefix Cache、PD 迁移和 speculative rollback 应分别验证。
+
+### 13. 显存、硬件与并发的耦合
+
+~~~text
+HBM budget =
+  target resident weights + draft weights
+  + target KV / recurrent state
+  + draft KV / feature buffers
+  + activation / workspace / communication buffers
+  + graph pools + other runtime allocations
+~~~
+
+逻辑张量容量不是 allocator 的 reserved memory，也不一定是峰值。MoE 的 Top-K 改变每轮专家计算和逻辑动态数据量，不会自动减少所有专家的常驻权重；EP/TP 分布、Buffer 预分配、路由偏斜及融合影响实际每 Rank 峰值。参见 [FFN / MoE Activation 专题](/blog/2026/11/20/ffn-swiglu-deepseekmoe-megamoe/)。
+
+低并发时 Verify 往往能摊薄权重访存，增加每轮提交数量；高并发时原有 Batch 已使设备接近计算、通信或带宽上限，Verify 可能显著增大 step time，而且 Draft 权重和状态可能挤占 KV capacity，从而降低最大有效并发。
+
+这与此前 P/D 压测的认识一致。Decode 的三个基本方向是：提高实际 running batch B、提高每轮平均提交 A、降低 step time。CUDA Graph 是基础机制但其覆盖与开销也需要调优。
+
+~~~text
+Output TPS ≈ B × E[A] / T_step
+~~~
+
+不规则、异步执行时应使用所有请求的实际提交量和真实经过时间，不能把单请求 TPOT 与集群吞吐混为一谈。追求的是满足 TTFT/TPOT SLO 的最大 Goodput 和较低单位成本，不是单独最大化接受率。
+
+### 14. 运行时参数如何读？
+
+| 参数概念 | 含义 |
+| --- | --- |
+| speculative method / algorithm | 选择 Drafter 与执行路径 |
+| draft checkpoint | 与目标模型匹配的附加权重（如需要） |
+| num_steps | 递归预测步数；并行 block 方法可能固定为 1 |
+| draft tokens / block size | 最大候选或验证窗口；是否包括 Anchor 视实现 |
+| eagle top-k | 候选树分支宽度，不是 MoE Router Top-K |
+| running requests / max-num-seqs | 实际/配置的并发容量 |
+| graph batch / verify tier | 设备图执行的预捕获规格 |
+| confidence / SPS / adaptive budget | 自适应预测与验证长度策略 |
+
+[SGLang Releases](https://github.com/sgl-project/sglang/releases)、[vLLM Speculative Decoding 文档](https://docs.vllm.ai/en/latest/features/speculative_decoding/) 与 [vLLM-Ascend 文档](https://docs.vllm.ai/projects/ascend/en/main/user_guide/feature_guide/speculative_decoding.html) 是检查兼容性的入口。不要将 SGLang 与 vLLM 的参数一一硬映射，不要默认任意 Draft checkpoint 可用于其他 Target；也不要将 vLLM-Ascend、llama.cpp-omni、自研 NPU 端口的支持情况混用。PD/DCP/EP、量化、Graph 与 Sampling 支持需在安装版本中确认。
+
+<div class="focus-kicker">05 / BENCHMARK AND ENGINEERING</div>
+<h2 id="part-v" class="focus-chapter">从实际项目到一套可复现的评测方法</h2>
+
+### 15. MiniCPM-o 4.5：为什么 Draft 训练很快，数据准备反而耗时？
+
+在我的 [MiniCPM-o / Ascend 910C 项目](https://github.com/Phoenix3334/minicpmo45-ascend) 中，Target 的 LLM Backbone 为 Qwen3-8B。我使用 DeepSpec 的 DSpark 路线进行 Draft 适配，冻结 MiniCPM-o，提取 5 层 Hidden States（层号 1、9、17、25、33，按项目记录的索引约定）作为训练条件。训练采用 B300 八卡数据并行；Stage 11 从 Stage 10 权重 warmstart。已有 Qwen3 Draft 初始化的具体 provenance 以对应训练配置为准，不将所有阶段都描述为从公开原始 checkpoint 直接开始。
+
+<figure class="technical-figure">
+  <a href="/assets/posts/speculative-minicpm-training-serving.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-minicpm-training-serving.svg" width="100%" alt="冻结 Target、离线特征缓存、B300 数据并行训练、独立评测与 Ascend 910C 全双工部署决策" loading="lazy" decoding="async"></a>
+  <figcaption>图 3 · 根据公开项目记录整理的训推链路，各数值属于不同测试阶段，不能直接合并计算全系统收益。<a href="/assets/posts/speculative-minicpm-training-serving.svg" target="_blank" rel="noopener noreferrer">查看高清图 ↗</a></figcaption>
+</figure>
+
+| 项目 | 公开记录 |
+| --- | --- |
+| 离线数据 | 4,197 样本；约 214.5 万缓存 Token |
+| 特征 | 5×4096 = 20,480 维 / Token |
+| Teacher Cache | 98.21 GiB；生成约 113.8 min |
+| 训练 | B300 DP8；150 optimizer steps；有效 Batch 32 |
+| 受控文本评测 | 644 样本；记录的 AL 3.4923 → 3.8620，约 +10.6% |
+| Ascend 910C 独立文本 | k=2：1.87×；k=3：1.80×；k=7：1.75× |
+| 独立多模态 | 15-frame 测试约 1.49× |
+| 实时全双工 | DSpark 接入后 core RTF 3.979 → 4.460，约恶化 12%，输出碎片化 |
+
+数据准备包含 Target Forward / Rollout、特征提取与序列化；训练本身较快，但没有分阶段计时证据时不应进一步断言某个子步骤占比最高。Stage 11 的接受长度提高，也不代表在任意请求、任意 NPU Runtime 中都更快。
+
+DSpark 只优化 Thinker 的 AR Decode，不直接优化全部 Vision/Audio Encoder、Talker 或 Token2Wav。实时全双工场景的短 Chunk 使额外 Draft/Verify 成本难以摊销；仅优化局部也会受整体关键路径限制。**局部收益小与出现负收益是两个问题。** 输出碎片化可能涉及 Token、Hidden State、Chunk、KV 和 SPEAK/LISTEN 状态的提交边界，但未完成根因定位，不能简单说是训练精度差、TTS 一定不同步或者 N-gram 一定修复了该问题。
+
+最终公开记录中 DSpark 保留为独立文本/长生成资产，最终 0.4829 RTF 的实时配置未启用 Thinker DSpark。轻量 N-gram 是后续尝试方向；其最终具体启动配置需要独立核实。多模态执行体系见 [MiniCPM-o 与 EPD/Omni Runtime](/blog/2026/12/01/minicpm-omni-multimodal-serving/)。
+
+### 16. SGLang：从 DSpark SPS 压测到 Kernel Correctness
+
+我在 B300 上测试 DeepSeek-V4-Pro DSpark 的 SPS/Compact Verify 时，报告了 TP8 CUDA Graph 相关的非法显存访问（[Issue #31023](https://github.com/sgl-project/sglang/issues/31023) 与 [#33356](https://github.com/sgl-project/sglang/issues/33356)）。最终调查区分了控制面预算一致性、CUDA Graph 初始化边界及真实 Ragged 输入下的 c128 planner 共享内存竞态。
+
+在同一 GPU session 的最小复现中，原始方案产生 13,111 / 30,000 个越界 plan，增加 barrier 或删除冗余初始化的方案均为 0 / 30,000。最终 no-init 补丁由 [PR #32467](https://github.com/sgl-project/sglang/pull/32467) 作者实现；我的贡献是报告、复现、因果对照、Kernel 验证与 Review，不是最终补丁作者。该结果仅对应公开记录的输入和运行环境，详见 [排障专题](/blog/2026/11/24/dspark-sps-runtime-correctness/)。
+
+这个案例体现了投机解码的系统性质：算法决定的验证长度变得不规则，Runtime 将不规则性传递给调度、通信、图执行与 Kernel；原本潜伏的并发错误可能由新 Shape 触发，但触发机制不是算法本身有错。
+
+### 17. 一套公平的 Speculative Decoding Benchmark
+
+| 实验维度 | 建议做法 |
+| --- | --- |
+| 基线 | 相同 Target、精度、硬件拓扑、版本、Graph 和并行策略；spec OFF |
+| 候选 | N-gram / MTP / EAGLE / DFlash / DSpark 中选择实际支持的 checkpoint 和配置 |
+| Workload | 固定 ISL/OSL、输入、Sampling、到达率；区分代码、Agent、多轮、自由生成、多模态 |
+| Sweep | 并发、K、Tree Budget、Graph Bucket、SPS；记录真实 running batch |
+| Draft | Draft latency、AR、AL、各位置 survival、额外显存 |
+| Verify | Target step time、实际/填充行数、Kernel & communication profile |
+| Serving | Output TPS、TTFT/TPOT/ITL 分位、Goodput、失败率、TCO |
+| Correctness | Greedy 对照、采样分布/质量、状态提交、回滚、EOS、Graph 与多卡一致性 |
+
+先测低并发的单请求机制，再扫描容量与 SLO 工作点。固定并发的 Closed-loop 与固定到达率的 Open-loop 应分别解释。Profile 与计时分离，多次配对 A/B；性能变化不应归因于未隔离的硬件、量化或 cache 配置差异。如果只测试 acceptance，不能推导性能；如果只测试平均吞吐，也不能证明生产可用。参见 [Benchmark 与 Token 成本](/blog/2026/11/19/benchmark-capacity-token-cost/) 和 [CI/CD 与 Agent 质量门禁](/blog/2026/11/20/from-issue-pr-to-cicd-review/)。
+
+### 18. 面试与研究：统一成四个问题
+
+- 候选来源：检索、主模型内部模块、独立小模型、Target 特征或 Recurrent State？
+- 候选生成：串行 AR、并行 Block、树状搜索、半自回归，还是自适应混合？
+- 验证与状态：是否保持目标分布，如何处理拒绝、KV、Recurrent State、异步生命周期？
+- 硬件和调度：每轮提交量、Draft/Verify 成本、并发容量与 SLO 是否真正改善？
+
+对于昨天讨论的 EAGLE、MTP、DFlash、DSpark：EAGLE 主要用特征条件的 AR Draft；DeepSeek 风格 MTP 利用原生的附加预测模块；DFlash 通过 Block Diffusion 并行生成候选；DSpark 将并行重型计算、轻量 Markov 依赖、Confidence 与硬件感知验证预算结合起来。它们共享 Draft–Verify–Commit 的基本思路，但生成机制和验证实现不完全相同。N-gram 则说明候选来源甚至不需要神经网络。
+
+**投机解码真正要优化的是受正确性与服务约束的单位时间有效提交 Token，而不是把 K 或接受率单独推到最大。**
+
+## 参考资料与相关笔记
+
+- [Fast Inference from Transformers via Speculative Decoding (ICML 2023)](https://proceedings.mlr.press/v202/leviathan23a.html)
+- [Blockwise Parallel Decoding (NeurIPS 2018)](https://proceedings.neurips.cc/paper_files/paper/2018/hash/c4127b9194fe8562c64dc0f5bf2c93bc-Abstract.html)
+- [DeepSeek-V3 Technical Report / MTP](https://arxiv.org/abs/2412.19437) · [Medusa](https://arxiv.org/abs/2401.10774) · [LayerSkip](https://arxiv.org/abs/2404.16710)
+- [Lookahead Decoding](https://proceedings.mlr.press/v235/fu24a.html) · [SuffixDecoding](https://suffix-decoding.github.io/) · [DistillSpec](https://arxiv.org/abs/2310.08461)
+- [EAGLE-3](https://arxiv.org/abs/2503.01840) · [DFlash](https://arxiv.org/abs/2602.06036) · [DSpark](https://arxiv.org/abs/2607.05147) · [ReaDy](https://arxiv.org/abs/2610.20503)
+- [vLLM Parallel All the Way Down](https://vllm-project.github.io/2026/07/28/speculators-parallel-drafting.html) · [vLLM Speculative Decoding](https://docs.vllm.ai/en/latest/features/speculative_decoding/)
+- [SGLang DFlash / Spec V2](https://www.lmsys.org/blog/2026-06-15-next-generation-speculative-decoding-dflash-v2/) · [DSpark 工程实践](https://www.lmsys.org/blog/2026-07-06-dspark-sglang/)
+- [个人项目：MiniCPM-o / Ascend](https://github.com/Phoenix3334/minicpmo45-ascend) · [SGLang DSpark 排障](https://github.com/sgl-project/sglang/issues/31023)
+
+*本篇覆盖主流机制和本人相关工程经验，不是穷尽所有 2026 年论文的排行榜，也没有对全部路线做统一硬件复测。*
