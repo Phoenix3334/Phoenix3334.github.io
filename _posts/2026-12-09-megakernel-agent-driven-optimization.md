@@ -262,6 +262,12 @@ validation:
 
 YAML 中 on/off 在部分解析器会被转换为布尔值，实际项目应使用明确的 schema（或带引号的字符串）。Profiler 的诊断结果与正常性能跑分应分开，避免 Profiling 本身改变测量结果。性能门禁还应考虑重复测量方差、环境抖动和统计置信度。
 
+### 12.1 昇腾侧的对应路线：CANNBot AutoResearch 与 RSI
+
+在 GPU Agent 优化之外，昇腾社区也在探索通过 Cost Model、真实 NPU 评测、设备租约、逐 case 精度/性能门禁与 Git 实验轨迹构建的候选搜索闭环。已在 [AI Infra CI/CD 专题第 11 节](/blog/2026/11/20/from-issue-pr-to-cicd-review/) 补充 CANNBot 的官方调优与五类社区插件对照、DSH 本地/远端工作台、晋升策略以及本人 Inverse RoPE + FP8 Fusion PR 的数值/性能验收边界。
+
+这不是用 Agent 取代硬件知识或 CI，而是让候选探索与独立评测分权。GPU 的 Warp/TMA/PDL 与 Ascend 的 UB/L1/DMA/流水线策略不同，但两者可以共享搜索预算、固定裁判、失败归档和可信交付的工程结构。
+
 <div class="focus-kicker">05 / SYSTEM DESIGN</div>
 <h2 id="part-v" class="focus-chapter">如何选择最优融合边界？</h2>
 
