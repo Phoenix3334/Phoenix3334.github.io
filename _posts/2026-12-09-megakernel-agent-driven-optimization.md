@@ -10,6 +10,47 @@ tags: [Megakernel, MegaMoE, CUDA, PDL, Agent, CI-CD, AI-Infra]
 permalink: /blog/2026/12/09/megakernel-agent-driven-optimization/
 ---
 
+<!-- infra-review-start -->
+<details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 5 个问题（点击展开）</summary>
+<div style="padding-top:8px">
+<p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>昨天面试 · Kernel 融合</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · 顺序融合、横向融合、Multi-stream 的区别？</strong></summary>
+<p><strong>参考回答：</strong>顺序融合消除 producer→consumer 中间物化，例如 #43786；横向融合合并独立小任务以减少 launch 等成本；multi-stream 让独立工作并行，在真实依赖点同步。三者不能混为一谈。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/dsv4-inverse-rope-fp8-fusion.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/dsv4-inverse-rope-fp8-fusion.svg" width="100%" alt="复习示意图：dsv4-inverse-rope-fp8-fusion" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · CUDA Graph、PDL、Megakernel 是不是同一个优化？</strong></summary>
+<p><strong>参考回答：</strong>Graph 减少 host 重复提交但 kernel 仍独立；PDL 允许依赖 kernel 的独立准备提前开始，真正消费前需同步；Megakernel 改变融合边界和内部调度，仍有寄存器、barrier 等成本。</p>
+
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · MegaMoE 的收益来源是什么？</strong></summary>
+<p><strong>参考回答：</strong>将 EP dispatch、专家两次 GEMM、SwiGLU、combine 组织为细粒度协作执行，通信没有消失，而是尽可能不在关键路径。路由偏斜、padding、带宽和尾部等待仍需测量。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/moe-megamoe-fusion.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/moe-megamoe-fusion.svg" width="100%" alt="复习示意图：moe-megamoe-fusion" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>Agent 优化与评测</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>04 · Agent 自动写算子如何保证结果靠谱？</strong></summary>
+<p><strong>参考回答：</strong>固定 reference、shape/dtype/layout、精度门槛、硬件和 baseline，隔离候选；真实设备上编译、correctness、重复 A/B、profile，记录失败及不确定状态。Agent 搜索和独立 CI/review 分离。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/megakernel-agent-evaluation.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/megakernel-agent-evaluation.svg" width="100%" alt="复习示意图：megakernel-agent-evaluation" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>05 · 为什么不能单纯追求最大的 Megakernel？</strong></summary>
+<p><strong>参考回答：</strong>算子资源偏好不同，融合可能增加寄存器、SMEM、指令缓存和 barrier 压力；应以 workload、并发、SLO、关键路径选融合边界，而不是按 kernel 数量排名。</p>
+
+</details>
+</div>
+</details>
+</div>
+</details>
+<!-- infra-review-end -->
+
+
 <div class="focus-lead">
   <p>减少 Kernel Launch 并不必然意味着更快的模型推理；真正的问题是<strong>如何在数据依赖、硬件资源和负载约束下选择融合边界，以及如何可靠地验证 Agent 找到的优化方案。</strong></p>
 </div>
