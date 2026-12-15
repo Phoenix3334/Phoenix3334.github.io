@@ -65,7 +65,8 @@ new KV:                                      (Kₜ,Vₜ) → append
 | **存储表示** | 每个历史 Token 留什么 | MQA/GQA 共享 Head、MLA 低秩 KV；KV 量化 | 降低 KV 容量与部分历史读取带宽 |
 | **访问范围** | 当前 Query 读取哪些历史 | Full、SWA、DSA / Top-k | 降低主 Attention 访问量；可能增加索引开销 |
 | **状态更新** | 历史是否仍逐 Token 保存 | Linear、DeltaNet、GDN、KDA | 改为固定形状的 Recurrent State，与长度解耦 |
-| **硬件实现** | 相同计算怎样落到 GPU | FlashAttention、PagedAttention、专用 MLA Kernel | 降低 HBM IO、显存碎片、调度或 Kernel 开销 |
+| **硬件实现** | 相同计算怎样落到 GPU | FlashAttention、专用 MLA Kernel | 降低 HBM IO、调度或 Kernel 开销 |
+| **内存管理与前缀复用** | 状态如何分配、寻址及共享 | Paged KV、APC、RadixAttention | 减少内存浪费及重复 Prefill |
 
 这几条路线可以组合：**GQA + FlashAttention** 并不冲突，**MLA + DSA** 也不是两种互斥模型。如果只细分“Softmax Attention 怎么压缩历史表示”，还可以按**跨 Head 共享（MQA/GQA）、沿特征通道压缩（MLA）、跨层共享或复用**三个方向理解；跨层复用涉及不同 Transformer 层之间的架构约定，不是继续减小 `Hkv` 就能得到。这里还要分清，FlashAttention 通过分块与 Online Softmax 减少中间 Attention Matrix 的 HBM 读写，**不会因此自动把 Full Attention 的数学计算量从二次降为线性**；PagedAttention 则主要改变 KV 的分页存储和管理方式，不等于一种新的 Attention 数学公式。
 
@@ -685,6 +686,31 @@ K3.1 Prefill → Decode：
 
 ---
 
+
+### 8.1. PagedAttention、RadixAttention 与 APC：不是同一层的优化
+
+PagedAttention 的原始贡献借鉴操作系统分页：将请求连续的逻辑序列映射到非连续的物理 KV block，按需分配与回收，减少因最大序列长度预留而产生的浪费。这里是推理框架管理的 GPU KV 页，不等同于操作系统实际虚拟内存分页，也不意味着消除所有内部碎片。vLLM 的[当前 PagedAttention 设计文档](https://docs.vllm.ai/en/latest/design/paged_attention/)明确说明，原论文时代讲解的独立 CUDA Kernel 源文件已经不再存在。现代实现将分页存储契约贯穿 Scheduler、KV Cache Manager、Block Table、Slot Mapping 和 Attention Backend；分页式 Attention Kernel 仍然存在于不同后端，不能说分页计算本身被删除了。
+
+<figure class="technical-figure">
+  <a href="/assets/posts/paged-kv-prefix-index.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/paged-kv-prefix-index.svg" width="100%" alt="Hash 与 Radix Tree 前缀索引、分页物理存储、Attention Backend 的分层关系" loading="lazy" decoding="async"></a>
+  <figcaption>分页与前缀缓存是不同层次，二者共同支持跨请求复用；图为概念示意。</figcaption>
+</figure>
+
+| 层次 | 机制 | 解决的问题 |
+| --- | --- | --- |
+| 表示 | MHA / GQA / MLA / KDA | 每个 Token 或请求需要保存什么状态 |
+| 分配与寻址 | Paged KV / Block Pool / Slot Mapping | 状态如何占用设备存储、如何找到物理位置 |
+| 前缀索引与复用 | vLLM APC / SGLang RadixAttention | 哪段已计算的历史可以共享 |
+| 执行 | FlashAttention / FlashInfer / FlashMLA / FlashKDA | 如何在硬件上计算、归约或更新状态 |
+| 调度与迁移 | Cache-aware routing / HiCache / PD / DCP | 何时计算、分布、保护、淘汰或迁移状态 |
+
+真正同层的对比是 vLLM Automatic Prefix Caching（APC）与 SGLang Radix Cache。前者以父 Block Hash、当前 Block token IDs 及多模态/LoRA 等附加标识构造链式 Hash；后者以 Token 前缀构建压缩前缀树。两者都可以复用分支对话的公共历史；不能将 APC 描述成只支持固定系统提示词。经典 APC 以完整 Block 为复用单位，新版本的细粒度 hash / partial-hit 支持需要按具体配置确认。SGLang 的 Radix Cache 在 page_size 大于 1 时也存在页对齐约束，并非任意 token 边界都可复用。
+
+例如两个请求分别为 A+B 与 A+C，若 A 已缓存且状态可用，就可引用同一批物理页，仅计算新的后缀。正在使用的页需要由引用或锁保护；请求结束不等于所有相关物理 KV 立刻被清零，未被引用的缓存可以保留，待需要空间时淘汰。冷启动、同一时刻并发到达、容量不足或缓存路由错误都会改变复用效果。即使长前缀命中，新增 Token 的 Attention 仍可能需要读取历史 KV，不能简单将缓存命中率等同于 FLOPs 或 TTFT 节省比例。
+
+对 K3 等 Hybrid Attention，除了 Token KV，还需要找到与复用边界一致的 Recurrent State checkpoint。vLLM 的 Hybrid KV Cache Manager 与 SGLang Unified Radix Cache 都在处理跨状态类型的分配和前缀一致性；Unified Radix Cache（索引结构）与 Unified Memory（内存分配）也不是同一机制。
+
+源码与设计：[vLLM APC](https://docs.vllm.ai/en/latest/design/prefix_caching/) · [vLLM Hybrid KV Cache Manager](https://docs.vllm.ai/en/latest/design/hybrid_kv_cache_manager/) · [SGLang RadixCache 源码](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/mem_cache/radix_cache.py) · [SGLang Unified Radix Cache](https://www.sglang.io/blog/unified-radix-cache)。工程选型、前缀命中率及真实 workload 的比较见 [Benchmark、容量与 Token 成本](/blog/2026/11/19/benchmark-capacity-token-cost/)。
 
 ## 9. FlashAttention、FlashMLA、FlashKDA：模型定义不变，Kernel 怎样适配硬件？
 
