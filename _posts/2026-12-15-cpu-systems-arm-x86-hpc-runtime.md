@@ -10,6 +10,61 @@ tags: [CPU, Arm, x86, Kunpeng, HPC, SIMD, NUMA, SGLang, AI-Infra]
 permalink: /blog/2026/12/15/cpu-systems-arm-x86-hpc-runtime/
 ---
 
+<style>
+/* CPU article only; no global blog theme changes. */
+.post-layout:has(.cpu-reading-marker) { --cpu-accent:#176d69; }
+.post-layout:has(.cpu-reading-marker) .toc-count{display:none}
+@media(min-width:1051px){
+.post-layout:has(.cpu-reading-marker){grid-template-columns:minmax(0,780px) minmax(220px,255px);column-gap:clamp(28px,4vw,52px);justify-content:center}
+}
+#post-body:has(.cpu-reading-marker){font-size:16px;line-height:1.85;overflow-wrap:break-word}
+#post-body:has(.cpu-reading-marker) p{margin:0 0 13px}
+#post-body:has(.cpu-reading-marker) .focus-lead{margin:0 0 22px;padding:0 0 0 16px;border-left:3px solid var(--cpu-accent)}
+#post-body:has(.cpu-reading-marker) .focus-lead p{font-size:17px;line-height:1.85;margin:0}
+#post-body:has(.cpu-reading-marker) .focus-jumps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px;padding:6px 0;margin:20px 0 25px;border-block:1px solid var(--line)}
+#post-body:has(.cpu-reading-marker) .focus-jumps a{display:block;padding:8px 0;font-size:13px;font-weight:650;line-height:1.5}
+#post-body:has(.cpu-reading-marker) h2.focus-chapter{font-size:27px;line-height:1.45;margin:48px 0 19px;padding-top:23px;border-top:1px solid var(--line);letter-spacing:-.025em}
+#post-body:has(.cpu-reading-marker) h3{font-size:20px;line-height:1.5;margin:32px 0 13px;color:var(--cpu-accent)}
+#post-body:has(.cpu-reading-marker) .cpu-key{border-left:3px solid var(--cpu-accent);padding:10px 14px;margin:17px 0 21px;background:var(--paper2);font-weight:500;line-height:1.8}
+#post-body:has(.cpu-reading-marker) .cpu-key strong{color:var(--cpu-accent)}
+#post-body:has(.cpu-reading-marker) .cpu-result{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:12px 0;margin:20px 0;line-height:1.75}
+#post-body:has(.cpu-reading-marker) .cpu-result strong{font-size:clamp(18px,2.5vw,23px);font-variant-numeric:tabular-nums;color:var(--cpu-accent)}
+#post-body:has(.cpu-reading-marker) .cpu-formula{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;padding:10px 13px;border:1px solid var(--line);border-radius:5px;background:var(--paper2);overflow-x:auto;margin:16px 0}
+#post-body:has(.cpu-reading-marker) .technical-figure{margin:22px 0 27px;border:1px solid var(--line);border-radius:7px;overflow:hidden;background:#fff}
+#post-body:has(.cpu-reading-marker) .technical-figure>a{display:block;border:0}
+#post-body:has(.cpu-reading-marker) .technical-figure img{display:block;width:100%;height:auto}
+#post-body:has(.cpu-reading-marker) .technical-figure figcaption{padding:9px 13px;border-top:1px solid var(--line);font-size:12px;line-height:1.6;background:var(--paper)}
+#post-body:has(.cpu-reading-marker) .longform-table{margin:17px 0 22px;border:1px solid var(--line);border-radius:6px}
+#post-body:has(.cpu-reading-marker) .longform-table:not(.wide-table) table{display:table;table-layout:auto;width:100%;margin:0;font-size:14px}
+#post-body:has(.cpu-reading-marker) .longform-table:not(.wide-table) :is(th,td){white-space:normal;overflow-wrap:break-word;vertical-align:top;line-height:1.6}
+#post-body:has(.cpu-reading-marker) .longform-table:not(.wide-table) th:first-child{min-width:76px}
+#post-body:has(.cpu-reading-marker) .longform-table :is(th,td){padding:10px 12px}
+#post-body:has(.cpu-reading-marker) details.hybrid-question,#post-body:has(.cpu-reading-marker) #infra-review{border:1px solid var(--line)!important;border-radius:7px!important;padding:0!important;margin:14px 0!important;background:var(--paper)}
+#post-body:has(.cpu-reading-marker) details.hybrid-question>summary,#post-body:has(.cpu-reading-marker) #infra-review>summary{display:flex;gap:12px;align-items:center;justify-content:space-between;list-style:none;padding:12px 15px;font-size:14px;line-height:1.55;color:var(--cpu-accent);cursor:pointer;font-weight:650}
+#post-body:has(.cpu-reading-marker) details>summary::-webkit-details-marker{display:none}
+#post-body:has(.cpu-reading-marker) details.hybrid-question>summary::after,#post-body:has(.cpu-reading-marker) #infra-review>summary::after{content:"+";font-size:20px;line-height:1;color:var(--cpu-accent);flex:none}
+#post-body:has(.cpu-reading-marker) details.hybrid-question[open]>summary::after,#post-body:has(.cpu-reading-marker) #infra-review[open]>summary::after{content:"−"}
+#post-body:has(.cpu-reading-marker) details[open]>summary{border-bottom:1px solid var(--line);background:var(--paper2)}
+#post-body:has(.cpu-reading-marker) details.hybrid-question[open]>:not(summary),#post-body:has(.cpu-reading-marker) #infra-review[open]>:not(summary){margin-left:15px;margin-right:15px}
+#post-body:has(.cpu-reading-marker) details.hybrid-question[open]>summary+*,#post-body:has(.cpu-reading-marker) #infra-review[open]>summary+*{margin-top:15px}
+#post-body:has(.cpu-reading-marker) details.hybrid-question[open]>:last-child,#post-body:has(.cpu-reading-marker) #infra-review[open]>:last-child{margin-bottom:15px}
+#post-body:has(.cpu-reading-marker) details.hybrid-question p{font-size:15px;line-height:1.75;margin-bottom:12px}
+#post-body:has(.cpu-reading-marker) details.hybrid-question p>strong:only-child{display:block;margin-top:20px;padding-top:12px;border-top:1px solid var(--line);font-size:16px;color:var(--cpu-accent)}
+#post-body:has(.cpu-reading-marker) details.hybrid-question pre{margin-top:14px;margin-bottom:18px}
+#post-body:has(.cpu-reading-marker) details.hybrid-question ul{font-size:15px;line-height:1.75}
+#post-body:has(.cpu-reading-marker) :is(summary,a):focus-visible{outline:2px solid var(--cpu-accent);outline-offset:2px}
+@media(max-width:720px){
+#post-body:has(.cpu-reading-marker){font-size:15.5px;line-height:1.85}
+#post-body:has(.cpu-reading-marker) h2.focus-chapter{font-size:23px;margin-top:36px;padding-top:20px}
+#post-body:has(.cpu-reading-marker) h3{font-size:18px;margin-top:26px}
+#post-body:has(.cpu-reading-marker) .longform-table:not(.wide-table) table{font-size:12.5px}
+#post-body:has(.cpu-reading-marker) .longform-table :is(th,td){padding:8px}
+#post-body:has(.cpu-reading-marker) details.hybrid-question>summary,#post-body:has(.cpu-reading-marker) #infra-review>summary{padding:11px 12px;font-size:13px}
+#post-body:has(.cpu-reading-marker) details.hybrid-question[open]>:not(summary),#post-body:has(.cpu-reading-marker) #infra-review[open]>:not(summary){margin-left:11px;margin-right:11px}
+}
+</style>
+<div class="cpu-reading-marker" aria-hidden="true"></div>
+
 <!-- infra-review-start -->
 <details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px"><summary style="cursor:pointer;font-weight:700">面试复盘 · 5 道综合题（点击展开）</summary>
 <p>先讲现象与原因，再结合自己的项目、参数和验证方法。各题默认收起。</p>
@@ -25,14 +80,18 @@ permalink: /blog/2026/12/15/cpu-systems-arm-x86-hpc-runtime/
 
 <nav class="focus-jumps" aria-label="快速跳转"><a href="#architecture">01 CPU 怎么计算</a><a href="#memory-hierarchy">02 数据为什么慢</a><a href="#hpc">03 鲲鹏 HPC 实践</a><a href="#linux-tuning">04 Linux 调优</a><a href="#host">05 LLM 与 CPU</a><a href="#profiling">06 怎么定位</a></nav>
 
-本文与 [GPU/NPU/CPU 数据搬运协同](/blog/2026/11/20/gpu-npu-cpu-inference-systems/) 和 [AI 异构计算全景](/blog/2026/12/06/heterogeneous-inference-efficiency/) 互补。旧文讲跨设备执行与互连，这里以 CPU 自身为主。先读正文，项目命令、详细推导和系统配置放在对应章节的折叠区。历史成绩、理论示例和待验证假设均单独标明。
+本文与 [GPU/NPU/CPU 数据搬运协同](/blog/2026/11/20/gpu-npu-cpu-inference-systems/) 和 [AI 异构计算全景](/blog/2026/12/06/heterogeneous-inference-efficiency/) 互补。
+
+旧文讲跨设备执行与互连，这里以 CPU 自身为主。先读正文，项目命令、详细推导和系统配置放在对应章节的折叠区。历史成绩、理论示例和待验证假设均单独标明。
 
 ## 01 · CPU 怎么计算：从 Arm / x86 到算子
 {: #architecture}
 
 先从一个简单问题开始：一段 C++ 循环做矩阵运算，CPU 到底在忙什么？
 
-CPU 并不是取一条指令、执行一条指令，再取下一条。现代高性能核心会预测分支、译码、重命名寄存器，并在依赖允许时乱序发射指令。整数 ALU 处理索引、控制和地址，浮点/FMA 单元处理数值计算，Load/Store 单元为它们供数。最终仍按架构要求提交结果。若下一条指令依赖尚未返回的 DRAM 数据，即使还有可用的算术单元，也可能无法推进。
+CPU 并不是取一条指令、执行一条指令，再取下一条。现代高性能核心会预测分支、译码、重命名寄存器，并在依赖允许时乱序发射指令。整数 ALU 处理索引、控制和地址，浮点/FMA 单元处理数值计算，Load/Store 单元为它们供数。
+
+最终仍按架构要求提交结果。若下一条指令依赖尚未返回的 DRAM 数据，即使还有可用的算术单元，也可能无法推进。
 
 <figure class="technical-figure"><a href="/assets/posts/cpu-systems-microarchitecture.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/cpu-systems-microarchitecture.svg" width="100%" alt="CPU 指令执行与缓存、NUMA、DRAM" loading="lazy" decoding="async"></a><figcaption>图 1 · 从程序到计算单元，再到内存 · <a href="/assets/posts/cpu-systems-microarchitecture.svg">查看高清图 ↗</a></figcaption></figure>
 
@@ -47,7 +106,9 @@ CPU 并不是取一条指令、执行一条指令，再取下一条。现代高�
 | 矩阵扩展 | SME（视型号） | AMX（视型号） |
 | 数学库 | KML、ArmPL、OpenBLAS | oneMKL、AOCL、OpenBLAS |
 
-ISA 定义软件看见什么指令；微架构决定每周期能发射多少、Cache 怎样组织、延迟是多少。比如 128-bit NEON 一次可处理 4 个 FP32，256-bit AVX 可处理 8 个 FP32；一条 FMA 每元素计 2 FLOPs。但不能据此说 AVX CPU 一定比 ARM CPU 快两倍：内存带宽、频率、执行端口、编译器和库都影响实际吞吐。移植算子时先核对指令扩展，而不是凭芯片品牌推断。
+ISA 定义软件看见什么指令；微架构决定每周期能发射多少、Cache 怎样组织、延迟是多少。比如 128-bit NEON 一次可处理 4 个 FP32，256-bit AVX 可处理 8 个 FP32；一条 FMA 每元素计 2 FLOPs。
+
+但不能据此说 AVX CPU 一定比 ARM CPU 快两倍：内存带宽、频率、执行端口、编译器和库都影响实际吞吐。移植算子时先核对指令扩展，而不是凭芯片品牌推断。
 
 <details class="hybrid-question" markdown="1" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:16px 0">
 <summary style="cursor:pointer;font-weight:650">深入：ISA、编译器、硬件计数器与 ARM/x86 适配</summary>
@@ -63,6 +124,7 @@ ISA 定义软件看见什么指令；微架构决定每周期能发射多少、C
 高性能 CPU 常通过取指、预测、译码、重命名、乱序执行和提交组织指令。ALU、FMA、Load/Store 等执行单元各有吞吐与延迟。x86 指令可被译成内部微操作；Arm 也可具有复杂的乱序执行。RISC/CISC 不是性能等级。
 
 CPU time = Instruction count × CPI / Clock frequency。降低指令数、提高 IPC、提高频率都可能改善时间，但 IPC 高不代表 FLOP/s 高：SIMD FMA 和普通整数指令的工作量不同。
+{: .cpu-formula }
 
 | 维度 | AArch64 | x86-64 |
 | --- | --- | --- |
@@ -77,7 +139,9 @@ NEON、SVE、SME 是不同的扩展。SVE 使用 predication 并支持向量长�
 
 FP32 128-bit 向量有 4 个元素、256-bit 有 8 个、512-bit 有 16 个；一次 FMA 每元素计 2 FLOPs，因此分别为 8、16、32 FLOPs/指令。这不是每周期实际吞吐，仍须结合发射宽度、频率、访存与指令依赖。
 
-源代码可移植不等于二进制兼容。移植 CPU 算子需关注 ABI、编译目标、库、原子操作与内存序。Arm 的内存序与 x86 TSO 不同；并发队列应使用语言级 atomics 和明确同步。生产部署可采用 baseline + runtime feature dispatch，避免把本机 -march=native 产物无条件发到其他机器。
+源代码可移植不等于二进制兼容。移植 CPU 算子需关注 ABI、编译目标、库、原子操作与内存序。Arm 的内存序与 x86 TSO 不同；并发队列应使用语言级 atomics 和明确同步。
+
+生产部署可采用 baseline + runtime feature dispatch，避免把本机 -march=native 产物无条件发到其他机器。
 
 ~~~bash
 uname -m
@@ -93,11 +157,16 @@ numactl --hardware
 
 ### CPU 算子优化到底在优化什么？
 
-拿 AXPY（y = a × x + y）举例。每个 FP32 元素只做两次浮点运算，却要读 x、读 y、写 y，粗略是 12 bytes。假设工作集在 DRAM，算术强度只有 1/6 FLOP/byte；内存带宽为 200 GB/s 时，理论上限约 33.3 GFLOP/s。换更宽 SIMD 能减少指令数，但 DDR 已经吃满时收益就有限。
+拿 AXPY（y = a × x + y）举例。每个 FP32 元素只做两次浮点运算，却要读 x、读 y、写 y，粗略是 12 bytes。
 
-GEMM 则不同。读取一个矩阵块后可以反复参与 FMA，复用高，就有机会把算力吃满。高性能 BLAS 一般将大矩阵切块，packing 成连续布局，最后交给寄存器 microkernel。CPU 的 Cache Blocking 与 GPU 的 Tiling 是类似思想，但 CPU Cache 主要由硬件管理，不等同于显式 GPU Shared Memory。
+假设工作集在 DRAM，算术强度只有 1/6 FLOP/byte；内存带宽为 200 GB/s 时，理论上限约 33.3 GFLOP/s。换更宽 SIMD 能减少指令数，但 DDR 已经吃满时收益就有限。
+
+GEMM 则不同。读取一个矩阵块后可以反复参与 FMA，复用高，就有机会把算力吃满。高性能 BLAS 一般将大矩阵切块，packing 成连续布局，最后交给寄存器 microkernel。
+
+CPU 的 Cache Blocking 与 GPU 的 Tiling 是类似思想，但 CPU Cache 主要由硬件管理，不等同于显式 GPU Shared Memory。
 
 这就是 Roofline 的直觉：**先看每搬运一个字节能做多少计算，再看应该优化 FLOPS 还是带宽。** P ≤ min(峰值 FLOP/s, 带宽 × 算术强度)。延迟、同步和非规则访存还可能进一步压低实际性能。
+{: .cpu-key }
 
 <details class="hybrid-question" markdown="1" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:16px 0">
 <summary style="cursor:pointer;font-weight:650">深入：AXPY 的 NEON / AVX 代码、GEMM 分块及多核并行</summary>
@@ -129,7 +198,9 @@ _mm256_storeu_ps(y + i, _mm256_fmadd_ps(_mm256_set1_ps(a), vx8, vy8));
 
 要求无有害的指针重叠，且 FMA 舍入差异符合数值容忍度。NEON 与 AVX 片段应分别在兼容目标编译，不是一个可直接跨平台运行的程序。
 
-Roofline: P ≤ min(P_peak, BW × I)。假设峰值 2 TFLOP/s、DRAM 带宽 200 GB/s，平衡点为 10 FLOP/byte。该 AXPY 的理论 DRAM 带宽上限仅约 33.3 GFLOP/s；即使扩大 SIMD 宽度，带宽饱和后收益也会缩小。示例不是实测，bytes 与 BW 必须对应同一存储层。
+Roofline: P ≤ min(P_peak, BW × I)。假设峰值 2 TFLOP/s、DRAM 带宽 200 GB/s，平衡点为 10 FLOP/byte。
+
+该 AXPY 的理论 DRAM 带宽上限仅约 33.3 GFLOP/s；即使扩大 SIMD 宽度，带宽饱和后收益也会缩小。示例不是实测，bytes 与 BW 必须对应同一存储层。
 
 **3.2 GEMM：CPU 的 Tiling 与 GPU 的 Tiling**
 
@@ -147,7 +218,9 @@ Cache 通常由硬件管理，GPU shared memory 常由软件显式组织；两�
 
 **3.3 四层并行：ILP、SIMD、多核与 MPI**
 
-单核 ILP → SIMD 数据并行 → OpenMP/pthread 多线程 → MPI 多进程/多节点。MPI + OpenMP 混合方式可以按 NUMA 域放置 rank，再让线程处理本地数据。警惕 MPI ranks × OpenMP threads × BLAS threads 的嵌套并行过度订阅。
+单核 ILP → SIMD 数据并行 → OpenMP/pthread 多线程 → MPI 多进程/多节点。MPI + OpenMP 混合方式可以按 NUMA 域放置 rank，再让线程处理本地数据。
+
+警惕 MPI ranks × OpenMP threads × BLAS threads 的嵌套并行过度订阅。
 
 Amdahl：S(N) = 1 / (f + (1−f)/N)。若串行部分 5%，32 worker 的理想加速也只有约 12.55×；现实还受访存、同步和 IPC 限制。
 
@@ -157,13 +230,18 @@ Amdahl：S(N) = 1 / (f + (1−f)/N)。若串行部分 5%，32 worker 的理想�
 ## 02 · 数据为什么慢：Cache、DRAM、NUMA 与地址转换
 {: #memory-hierarchy}
 
-如果 CPU 算术单元已经很快，最常见的下一个问题就是数据送不过来。寄存器直接供指令使用，L1/L2/LLC 一般用 SRAM 实现，容量越往下越大、访问成本通常越高。主存用 DRAM；DDR 与 GPU HBM 都是 DRAM 技术，但接口、带宽及封装不同。SSD 是外部存储，不是一次 CPU Cache miss 自动访问的下一级硬件 Cache。
+如果 CPU 算术单元已经很快，最常见的下一个问题就是数据送不过来。寄存器直接供指令使用，L1/L2/LLC 一般用 SRAM 实现，容量越往下越大、访问成本通常越高。
+
+主存用 DRAM；DDR 与 GPU HBM 都是 DRAM 技术，但接口、带宽及封装不同。SSD 是外部存储，不是一次 CPU Cache miss 自动访问的下一级硬件 Cache。
 
 <figure class="technical-figure"><a href="/assets/posts/cpu-systems-memory-tiers.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/cpu-systems-memory-tiers.svg" width="100%" alt="CPU、GPU 和软件 KV 缓存的存储层次" loading="lazy" decoding="async"></a><figcaption>图 2 · CPU L1/L2/L3 与 HiCache L1/L2/L3 名字相似，对象不同 · <a href="/assets/posts/cpu-systems-memory-tiers.svg">查看高清图 ↗</a></figcaption></figure>
 
 ### Cache Miss、TLB Miss、Page Fault 有什么不同？
 
-想象线程访问一个数组元素：程序给出虚拟地址，MMU 需要将它翻译到物理地址。TLB 缓存的是这个**翻译关系**，而 L1/L2/LLC 缓存的是**实际数据或指令**。TLB miss 可能需要查页表；Cache miss 需要向更远层级取数据；如果映射未建立或权限有问题，才可能触发 Page Fault。
+想象线程访问一个数组元素：程序给出虚拟地址，MMU 需要将它翻译到物理地址。TLB 缓存的是这个**翻译关系**，而 L1/L2/LLC 缓存的是**实际数据或指令**。
+{: .cpu-key }
+
+TLB miss 可能需要查页表；Cache miss 需要向更远层级取数据；如果映射未建立或权限有问题，才可能触发 Page Fault。
 
 这三个事件可能同时出现，但解决办法不同。连续遍历数组常能充分使用 cache line 和预取，随机索引可能带来高访存延迟。多个核心分别写同一 cache line 中的变量，也可能因 coherence 造成 False Sharing。
 
@@ -171,7 +249,9 @@ Amdahl：S(N) = 1 / (f + (1−f)/N)。若串行部分 5%，32 worker 的理想�
 
 多路或分片服务器上的 CPU 核心与内存控制器有拓扑关系。本地 DRAM 与远端 DRAM 的访问成本可能不同。将一个线程绑定到设备旁的核心，只解决了线程在哪里执行；如果 buffer 的物理页仍在远端，数据依然要跨互连。
 
-Linux 的匿名页通常在首次写入时分配物理内存。因此一个主线程初始化所有数组、再让各 NUMA 域的 worker 并行计算，可能造成不理想的内存布局。可以尝试并行 first touch、MPI rank 绑定及显式内存策略，再用 numastat 与实际带宽验证。
+Linux 的匿名页通常在首次写入时分配物理内存。因此一个主线程初始化所有数组、再让各 NUMA 域的 worker 并行计算，可能造成不理想的内存布局。
+
+可以尝试并行 first touch、MPI rank 绑定及显式内存策略，再用 numastat 与实际带宽验证。
 
 ### 为什么需要大页？它如何影响 FFT？
 
@@ -179,7 +259,9 @@ Linux 的匿名页通常在首次写入时分配物理内存。因此一个主�
 
 假设基础页 4 KiB、Huge Page 2 MiB，1 GiB 分别需要 262,144 和 512 页。大页可以用较少映射覆盖更大工作集，有机会减少 TLB 压力。实际 Arm64 基础页及大页尺寸依内核配置，不应照抄 x86 数值。
 
-但 THP（透明大页）是**自动**机制，可能在分配或合并时产生额外开销。比如 FFT 的某个 MPI rank 遇到 compaction 或缺页抖动，其他 rank 即使完成也可能在同步点等待。关闭 THP 可以作为隔离变量；这不意味着大页没用，也不是 FFT 通用规则。具体命令和实验放在 [Linux 调优](#linux-tuning) 中。
+但 THP（透明大页）是**自动**机制，可能在分配或合并时产生额外开销。比如 FFT 的某个 MPI rank 遇到 compaction 或缺页抖动，其他 rank 即使完成也可能在同步点等待。
+
+关闭 THP 可以作为隔离变量；这不意味着大页没用，也不是 FFT 通用规则。具体命令和实验放在 [Linux 调优](#linux-tuning) 中。
 
 <details class="hybrid-question" markdown="1" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:16px 0">
 <summary style="cursor:pointer;font-weight:650">深入：缓存层次、HiCache 的软件分层与 GPUDirect Storage</summary>
@@ -194,11 +276,15 @@ Linux 的匿名页通常在首次写入时分配物理内存。因此一个主�
 | GPU HBM | 高带宽 DRAM；设备内存 | GPU runtime、device allocator |
 | SSD / 远端存储 | 大容量、持久化能力依后端 | 文件系统、I/O、应用缓存 |
 
-SRAM 不需要像 DRAM 那样周期刷新，常用于小容量高速缓存；DRAM 密度高，DDR 与 HBM 都属于 DRAM 体系。CPU L3 是否存在、是否共享、Cache 是否 inclusive，以及延迟和容量都依微架构。CPU 的 Load/Store 通常由硬件缓存供数；NVMe SSD 则不是 CPU Cache miss 自动逐级读取的下一层，涉及 OS/I/O 路径。
+SRAM 不需要像 DRAM 那样周期刷新，常用于小容量高速缓存；DRAM 密度高，DDR 与 HBM 都属于 DRAM 体系。CPU L3 是否存在、是否共享、Cache 是否 inclusive，以及延迟和容量都依微架构。
+
+CPU 的 Load/Store 通常由硬件缓存供数；NVMe SSD 则不是 CPU Cache miss 自动逐级读取的下一层，涉及 OS/I/O 路径。
 
 GEMM 的 blocking、packing 与寄存器 microkernel 是在已有硬件层次上组织数据，提高复用；FFT 的 stride、transpose 和稀疏 SpMV 的间接访存也会影响 cache line 利用率。典型服务器 cache line 常为 64 B，但以具体平台为准。
 
-[SGLang HiCache 官方设计](https://docs.sglang.io/docs/advanced_features/hicache_design) 将实例内 HBM 作为 L1、主机 DRAM 作为 L2，配置的存储后端作为 L3。L3 是否跨实例共享由 backend 配置决定，并非必然是本地 SSD。HiRadixTree 管理前缀匹配与数据位置；命中数据需按实际执行路径装载供 GPU 计算。L3 预取、L2 回载与重新 prefill 可在时间和资源上形成权衡。
+[SGLang HiCache 官方设计](https://docs.sglang.io/docs/advanced_features/hicache_design) 将实例内 HBM 作为 L1、主机 DRAM 作为 L2，配置的存储后端作为 L3。
+
+L3 是否跨实例共享由 backend 配置决定，并非必然是本地 SSD。HiRadixTree 管理前缀匹配与数据位置；命中数据需按实际执行路径装载供 GPU 计算。L3 预取、L2 回载与重新 prefill 可在时间和资源上形成权衡。
 
 | 机制 | 对象与管理者 | 是否意味着迁移计算 |
 | --- | --- | --- |
@@ -208,7 +294,9 @@ GEMM 的 blocking、packing 与寄存器 microkernel 是在已有硬件层次上
 | KV Offload | KV 数据 / runtime | 通常否 |
 | Compute Offload | 算子 / 异构执行引擎 | 是 |
 
-读取 KV 的简化成本可写作 T_load = T_lookup + T_queue + bytes / effective_BW + T_sync；与重新 prefill 的增量成本比较，而非只看 SSD 或 PCIe 理论带宽。预取可能隐藏部分开销，缓存容量收益也可能独立于单次延迟收益。Weight offload 则需区分权重存放位置和实际计算设备。
+读取 KV 的简化成本可写作 T_load = T_lookup + T_queue + bytes / effective_BW + T_sync；与重新 prefill 的增量成本比较，而非只看 SSD 或 PCIe 理论带宽。
+
+预取可能隐藏部分开销，缓存容量收益也可能独立于单次延迟收益。Weight offload 则需区分权重存放位置和实际计算设备。
 
 传统存储读取到 GPU 往往经过 Host staging；兼容平台可用 [GPUDirect Storage](https://docs.nvidia.com/gpudirect-storage/overview-guide/index.html) 减少中间 host buffer 数据复制，但仍可能需要 CPU 发起 I/O、管理元数据或采用 fallback，不能据此假定 SGLang 任意 L3 backend 都会绕过 DRAM。
 
@@ -231,11 +319,14 @@ HPC 是一类高性能科学计算任务，不是某个算子。FFT 是频域转
 
 ### FFTW：为什么同一个 FFT 能跑出不同成绩？
 
-FFT 将 DFT 的典型复杂度由 O(N²) 降至 O(N log N)。但复杂度相同的实现，实际访问顺序、蝶形分解、codelet 和向量化路径可以不同。三维 FFT 常沿各个维度变换，某些方向连续、另一些方向跨 stride；分布式版本还可能涉及转置和通信。
+FFT 将 DFT 的典型复杂度由 O(N²) 降至 O(N log N)。但复杂度相同的实现，实际访问顺序、蝶形分解、codelet 和向量化路径可以不同。
+
+三维 FFT 常沿各个维度变换，某些方向连续、另一些方向跨 stride；分布式版本还可能涉及转置和通信。
 
 FFTW 的 Planner 会为给定形状与布局挑选执行方案。PATIENT 愿意多花规划时间，Wisdom 记录可复用的规划结果；这与 SGLang 的 CUDA Graph 不同，前者选择算法与计划，后者降低重复提交开销。但共同点都是先付准备成本，再摊销到重复执行。
 
 个人历史结果：256³，500 次测量，**80.965 → 555.001 GFLOP/s（6.85×）**。下面收起详细阶段记录、参数和项目链接。
+{: .cpu-result }
 
 <details class="hybrid-question" markdown="1" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:16px 0">
 <summary style="cursor:pointer;font-weight:650">展开 FFTW 项目：历史参数、阶段成绩、PATIENT/Wisdom 与源码</summary>
@@ -254,7 +345,9 @@ FFTW 的 Planner 会为给定形状与布局挑选执行方案。PATIENT 愿意�
 | PATIENT/Wisdom，-r 50 | 445.585 |
 | -r 500 | 555.001 |
 
-SVE、UNMASK 是历史标签，不是已验证的硬件指令或 flag；鲲鹏 920 的常见 Armv8.2-A/NEON 平台不能直接推定支持 SVE，应检查 HWCAP、lscpu 和反汇编。FFT 原始测试节点型号、每一阶段命令、线程数、编译 flags 和完整 500 次日志尚未恢复；因此以下是已恢复参数结合官方工具语义的**复现实验示意**，而非完整原始运行命令。
+SVE、UNMASK 是历史标签，不是已验证的硬件指令或 flag；鲲鹏 920 的常见 Armv8.2-A/NEON 平台不能直接推定支持 SVE，应检查 HWCAP、lscpu 和反汇编。
+
+FFT 原始测试节点型号、每一阶段命令、线程数、编译 flags 和完整 500 次日志尚未恢复；因此以下是已恢复参数结合官方工具语义的**复现实验示意**，而非完整原始运行命令。
 
 ~~~bash
 # 已构建的 FFTW 源码树，检查 --help 与 tests/README
@@ -279,9 +372,14 @@ SVE、UNMASK 是历史标签，不是已验证的硬件指令或 flag；鲲鹏 9
 
 ### HPCG：为什么不是线程越多越好？
 
-HPCG 从三维网格离散得到稀疏方程组 Ax=b，反复使用稀疏矩阵向量乘 SpMV、向量更新 WAXPBY、内积 DDOT 以及多重网格预条件 MG/SYMGS。SpMV 经列索引访问向量，复用和访问规律不像 GEMM；DDOT 还会引入跨 rank reduction，邻域需要 halo exchange。因而增加计算单元未必能减少整体等待。
+HPCG 从三维网格离散得到稀疏方程组 Ax=b，反复使用稀疏矩阵向量乘 SpMV、向量更新 WAXPBY、内积 DDOT 以及多重网格预条件 MG/SYMGS。
 
-MPI rank 可以拥有一个子域，OpenMP 线程负责子域内并行。Rank 太少可能让单进程跨 NUMA、线程同步变重；rank 太多会增加边界通信和元数据开销。局部尺寸太小还可能只测到 Cache。我的历史配置是 32 MPI × 6 OpenMP = 192，local 128³、processor grid 4×4×2，长测 **38.2896 GFLOP/s**。
+SpMV 经列索引访问向量，复用和访问规律不像 GEMM；DDOT 还会引入跨 rank reduction，邻域需要 halo exchange。因而增加计算单元未必能减少整体等待。
+
+MPI rank 可以拥有一个子域，OpenMP 线程负责子域内并行。Rank 太少可能让单进程跨 NUMA、线程同步变重；rank 太多会增加边界通信和元数据开销。
+
+局部尺寸太小还可能只测到 Cache。我的历史配置是 32 MPI × 6 OpenMP = 192，local 128³、processor grid 4×4×2，长测 **38.2896 GFLOP/s**。
+{: .cpu-result }
 
 <details class="hybrid-question" markdown="1" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:16px 0">
 <summary style="cursor:pointer;font-weight:650">展开 HPCG 项目：实际运行参数、模块性能、Intel oneMKL 教程</summary>
@@ -317,7 +415,9 @@ export KML_ACCURACY=HIGH
 mpirun --map-by ppr:4:numa:PE=6 --bind-to core -np 32 ./xhpcg
 ~~~
 
-ppr:4:numa:PE=6 表示每个 NUMA 域布置 4 个 rank、每 rank 分配 6 个 processing elements；具体 PE 绑定语义依 MPI/hwloc。OMP_PROC_BIND 与 OMP_PLACES 决定 rank 内线程亲和性；KML 线程数与 OpenMP 一致也不保证不存在嵌套并行。
+ppr:4:numa:PE=6 表示每个 NUMA 域布置 4 个 rank、每 rank 分配 6 个 processing elements；具体 PE 绑定语义依 MPI/hwloc。
+
+OMP_PROC_BIND 与 OMP_PLACES 决定 rank 内线程亲和性；KML 线程数与 OpenMP 一致也不保证不存在嵌套并行。
 
 | 模块 | 报告 GFLOP/s | 时间占比 |
 | --- | ---: | ---: |
@@ -326,7 +426,9 @@ ppr:4:numa:PE=6 表示每个 NUMA 域布置 4 个 rank、每 rank 分配 6 个 p
 | DDOT | 10.3616 | 6.33% |
 | WAXPBY | 35.7579 | 1.83% |
 
-MG 是主要耗时部分，不能把 MG 的 42.2493 当总体分。321.031 s 短测为 42.1732 GFLOP/s，不能与长测等同。历史代码修改记录有 WAXPBY 手动循环/OpenMP、KML ddot、SYMGS 前后向扫描修正、MG 补充 SpMV；SYMGS 有数据依赖，若改并行算法须保持正确性或用合法 coloring/level 方法，不能盲目 parallel for。结果是个人报告记录，未在本次重新运行或认证。
+MG 是主要耗时部分，不能把 MG 的 42.2493 当总体分。321.031 s 短测为 42.1732 GFLOP/s，不能与长测等同。
+
+历史代码修改记录有 WAXPBY 手动循环/OpenMP、KML ddot、SYMGS 前后向扫描修正、MG 补充 SpMV；SYMGS 有数据依赖，若改并行算法须保持正确性或用合法 coloring/level 方法，不能盲目 parallel for。结果是个人报告记录，未在本次重新运行或认证。
 
 **项目及教程**
 
@@ -350,7 +452,9 @@ Intel 指南的价值不是把 Xeon 推荐配置原样复制到鲲鹏，而是�
 
 稠密实数 Cholesky 主运算量约 n³/3 FLOPs。对角块和面板有依赖，尾部更新通常更适合 BLAS-3 并行。Double buffering / lookahead 可以在依赖允许时重叠下一块准备与当前更新，但不能提前覆盖仍在使用的 buffer。
 
-鲲鹏可通过 LAPACK/KML 等实现，GPU 可使用 cuSOLVER/cuBLAS；NPU 可基于支持的矩阵算子组织分块实现，不能假设每个平台都有等价 POTRF 接口。应同时检查时间、分解残差、精度及非正定输入处理。见 [Netlib DPOTRF](https://www.netlib.org/lapack/explore-html/d2/d09/group__potrf_ga84e90859b02139934b166e579dd211d4.html)。
+鲲鹏可通过 LAPACK/KML 等实现，GPU 可使用 cuSOLVER/cuBLAS；NPU 可基于支持的矩阵算子组织分块实现，不能假设每个平台都有等价 POTRF 接口。
+
+应同时检查时间、分解残差、精度及非正定输入处理。见 [Netlib DPOTRF](https://www.netlib.org/lapack/explore-html/d2/d09/group__potrf_ga84e90859b02139934b166e579dd211d4.html)。
 
 </details>
 
@@ -358,7 +462,9 @@ Intel 指南的价值不是把 Xeon 推荐配置原样复制到鲲鹏，而是�
 ## 04 · Linux 系统调优：不是调了一堆开关，而是减少等待
 {: #linux-tuning}
 
-到这里，CPU 计算路径和访存路径已经分清。Linux 还决定了线程在哪个核心执行、内存页放在哪里、什么时候被抢占，以及设备 I/O 的供给。推荐对照阅读 [AI Systems Performance Engineering 第三章](https://se7en.mintlify.app/books/ai-systems-performance-engineering/chapters/ch03) 的 §1.1–1.8；本文按瓶颈重新组织，而不是照搬章节目录。
+到这里，CPU 计算路径和访存路径已经分清。Linux 还决定了线程在哪个核心执行、内存页放在哪里、什么时候被抢占，以及设备 I/O 的供给。
+
+推荐对照阅读 [AI Systems Performance Engineering 第三章](https://se7en.mintlify.app/books/ai-systems-performance-engineering/chapters/ch03) 的 §1.1–1.8；本文按瓶颈重新组织，而不是照搬章节目录。
 
 <span id="thp"></span>
 
@@ -371,7 +477,10 @@ Intel 指南的价值不是把 Xeon 推荐配置原样复制到鲲鹏，而是�
 | HugeTLB | 显式大页池 | 容量预留、应用配合 |
 | Pinned Memory | 稳定的 Host DMA buffer | 注册成本、不可轻易回收 |
 
-关闭 THP 只是减少自动大页行为，不等于禁止所有显式大页。FFTW 对照应固定 plan、线程、NUMA 和输入尺寸，将 first touch、planning、稳态 execution 分开计时。用实际页映射、TLB miss、page fault、compaction 和最慢 rank 验证，而不是看到某次吞吐提高就下结论。
+关闭 THP 只是减少自动大页行为，不等于禁止所有显式大页。FFTW 对照应固定 plan、线程、NUMA 和输入尺寸，将 first touch、planning、稳态 execution 分开计时。
+{: .cpu-key }
+
+用实际页映射、TLB miss、page fault、compaction 和最慢 rank 验证，而不是看到某次吞吐提高就下结论。
 
 <details class="hybrid-question" markdown="1" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:16px 0">
 <summary style="cursor:pointer;font-weight:650">展开 THP：Linux 查询、禁用对照命令、FFT 实验设计</summary>
@@ -399,15 +508,21 @@ echo never | sudo tee /sys/kernel/mm/transparent_hugepage/enabled
 echo never | sudo tee /sys/kernel/mm/transparent_hugepage/defrag
 ~~~
 
-现代 Linux 还可能支持 per-size THP controls 与 mTHP；顶层 never 不一定覆盖单独启用的所有尺寸或显式 MADV_COLLAPSE，已有映射也不必立刻消失。应核查当前内核、启动新进程并检查实际映射。always、madvise、never 是策略；defrag 是另一个控制维度。详见 [Linux Transparent Hugepage Support](https://docs.kernel.org/admin-guide/mm/transhuge.html) 与 [HugeTLB Pages](https://docs.kernel.org/admin-guide/mm/hugetlbpage.html)。
+现代 Linux 还可能支持 per-size THP controls 与 mTHP；顶层 never 不一定覆盖单独启用的所有尺寸或显式 MADV_COLLAPSE，已有映射也不必立刻消失。
 
-推荐 FFT A/B：固定矩阵大小、FFT plan/wisdom、MPI/线程布局、NUMA、库版本；独立记录初始化/first touch、planning、稳态执行。比较 THP 策略与显式大页（应用支持时），同时记录实际大页使用量、page fault、TLB 事件、compaction 增量、p50/p95 和最慢 rank；验证结果误差。没有实测前不承诺某种策略更快。
+应核查当前内核、启动新进程并检查实际映射。always、madvise、never 是策略；defrag 是另一个控制维度。详见 [Linux Transparent Hugepage Support](https://docs.kernel.org/admin-guide/mm/transhuge.html) 与 [HugeTLB Pages](https://docs.kernel.org/admin-guide/mm/hugetlbpage.html)。
+
+推荐 FFT A/B：固定矩阵大小、FFT plan/wisdom、MPI/线程布局、NUMA、库版本；独立记录初始化/first touch、planning、稳态执行。
+
+比较 THP 策略与显式大页（应用支持时），同时记录实际大页使用量、page fault、TLB 事件、compaction 增量、p50/p95 和最慢 rank；验证结果误差。没有实测前不承诺某种策略更快。
 
 <figure class="technical-figure"><a href="/assets/posts/cpu-systems-thp-tlb.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/cpu-systems-thp-tlb.svg" width="100%" alt="TLB 地址转换、普通页与大页，以及 THP 的内存整理开销" loading="lazy" decoding="async"></a><figcaption>图 · 大页扩大地址翻译覆盖范围，但自动分配可能引入抖动 · <a href="/assets/posts/cpu-systems-thp-tlb.svg">查看高清 SVG</a></figcaption></figure>
 
 CPU 使用虚拟地址，MMU 负责地址转换，TLB 缓存页表映射。TLB miss 可能触发硬件页表遍历；若映射不存在或权限不匹配，才可能发生 page fault。TLB miss、cache miss 与 page fault 是不同事件。
 
-例如 1 GiB 数据使用 4 KiB 页，需要 262,144 页；若以 2 MiB 页映射，需要 512 页。覆盖相同容量的页数减少 512 倍，但 TLB 的大页和小页项数量可能不同，不能推断 miss 率同比减少。Arm64 Linux 基础页可依内核配置为 4/16/64 KiB 等，实际大页粒度也随平台变化，鲲鹏上先查系统而不是照搬 x86 数值。
+例如 1 GiB 数据使用 4 KiB 页，需要 262,144 页；若以 2 MiB 页映射，需要 512 页。覆盖相同容量的页数减少 512 倍，但 TLB 的大页和小页项数量可能不同，不能推断 miss 率同比减少。
+
+Arm64 Linux 基础页可依内核配置为 4/16/64 KiB 等，实际大页粒度也随平台变化，鲲鹏上先查系统而不是照搬 x86 数值。
 
 | 机制 | 作用 | 注意点 |
 | --- | --- | --- |
@@ -421,18 +536,24 @@ CPU 使用虚拟地址，MMU 负责地址转换，TLB 缓存页表映射。TLB m
 
 ### 为什么有时候 CPU 很空闲，GPU 还是在等？
 
-线程可能在等待 I/O、被 cgroup quota 节流、被中断或被其他进程抢占，而不是持续计算。CPU Affinity 是可运行的位置，CPU Quota 是可用时间预算，CPU Weight 是争用时的相对份额。假如容器能看到 128 个核心却只有很少的 CPU 时间预算，增加 worker 未必有效。
+线程可能在等待 I/O、被 cgroup quota 节流、被中断或被其他进程抢占，而不是持续计算。CPU Affinity 是可运行的位置，CPU Quota 是可用时间预算，CPU Weight 是争用时的相对份额。
+
+假如容器能看到 128 个核心却只有很少的 CPU 时间预算，增加 worker 未必有效。
 
 CPU governor 影响活动时的频率策略，C-state 影响空闲态与唤醒成本；不能为了降低延迟就不加判断地关闭所有省电功能。IRQ 与 GPU/NIC 设备拓扑、通信线程、Tokenizer 线程的布局也应该联合看。
 
 <details class="hybrid-question" markdown="1" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:16px 0">
 <summary style="cursor:pointer;font-weight:650">展开 Linux 调度、CPU 频率、IRQ、NUMA 与系统观测命令</summary>
 
-NUMA first-touch：很多匿名内存页在首次写入时才分配物理内存，通常倾向执行该访问的 NUMA 节点（实际受内存策略、迁移及可用容量影响）。主线程串行初始化全量数组，可能破坏后续并行线程的局部性；可测试并行初始化和 rank/thread/memory affinity。
+NUMA first-touch：很多匿名内存页在首次写入时才分配物理内存，通常倾向执行该访问的 NUMA 节点（实际受内存策略、迁移及可用容量影响）。
+
+主线程串行初始化全量数组，可能破坏后续并行线程的局部性；可测试并行初始化和 rank/thread/memory affinity。
 
 Pinned host buffer 常用于异步 H2D/D2H，减少 pageable buffer staging 的需要；锁页与大页是不同机制。不要无上限地 pin DRAM，注册、释放与 NUMA 放置都可能成为成本。
 
-Swap 是 OS 内存回收路径，不等于应用主动 KV Offload。File Page Cache 用 DRAM 缓存文件内容；冷读和热读的 benchmark 应分别报告，不能把热文件缓存当 SSD 吞吐。不要在共享节点随意关闭 swap 或 drop_caches：这会影响其他进程且可能造成内存压力、OOM 或 I/O 抖动。透明大页、文件缓存、GPU allocator 碎片与 KV block 碎片也应分别诊断。
+Swap 是 OS 内存回收路径，不等于应用主动 KV Offload。File Page Cache 用 DRAM 缓存文件内容；冷读和热读的 benchmark 应分别报告，不能把热文件缓存当 SSD 吞吐。
+
+不要在共享节点随意关闭 swap 或 drop_caches：这会影响其他进程且可能造成内存压力、OOM 或 I/O 抖动。透明大页、文件缓存、GPU allocator 碎片与 KV block 碎片也应分别诊断。
 
 | 优化项 | 可能瓶颈 | 如何验证 |
 | --- | --- | --- |
@@ -453,7 +574,9 @@ iostat -xz 1
 perf list | grep -i tlb
 ~~~
 
-性能 governor、IRQ 布置、C-state 限制和 allocator 替换都依工作负载与部署环境。CPU/GPU/NIC 的局部性、线程可用核心、延迟和整机功耗应综合评估。HPC 关注最慢 rank 与通信同步；Serving 则还需看 TTFT/TPOT、队列与端到端 Goodput。
+性能 governor、IRQ 布置、C-state 限制和 allocator 替换都依工作负载与部署环境。CPU/GPU/NIC 的局部性、线程可用核心、延迟和整机功耗应综合评估。
+
+HPC 关注最慢 rank 与通信同步；Serving 则还需看 TTFT/TPOT、队列与端到端 Goodput。
 
 </details>
 
@@ -462,12 +585,16 @@ perf list | grep -i tlb
 
 GPU 拷贝通常希望使用 Pinned Memory，避免 pageable buffer 额外 staging。PyTorch 的 pin_memory=True 是准备锁页 buffer，non_blocking=True 是减少 Host 等待；真正与计算 overlap 还依赖独立 stream、事件及生命周期。
 
-主机内存还有文件 Page Cache、匿名页、Swap 和 allocator 保留的空间。Checkpoint 写入的脏页、数据集的冷/热缓存以及短生命周期对象分配都可能带来抖动。高 RSS 不一定是泄漏，替换 malloc 也不一定会变快。ptmalloc、jemalloc、TCMalloc 分别通过不同的 arena、本地缓存和尺寸分类缓解分配竞争，应测吞吐、尾延迟和 RSS 的取舍。
+主机内存还有文件 Page Cache、匿名页、Swap 和 allocator 保留的空间。Checkpoint 写入的脏页、数据集的冷/热缓存以及短生命周期对象分配都可能带来抖动。
+
+高 RSS 不一定是泄漏，替换 malloc 也不一定会变快。ptmalloc、jemalloc、TCMalloc 分别通过不同的 arena、本地缓存和尺寸分类缓解分配竞争，应测吞吐、尾延迟和 RSS 的取舍。
 
 <details class="hybrid-question" markdown="1" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:16px 0">
 <summary style="cursor:pointer;font-weight:650">展开第三章逐节笔记与实操：Pinned H2D、DataLoader、cgroup、allocator</summary>
 
-参考：[AI Infra 学习社区 · AI Systems Performance Engineering 第三章](https://se7en.mintlify.app/books/ai-systems-performance-engineering/chapters/ch03)。下表为阅读索引，后续实验与诊断是本文针对 HPC/Serving 的延伸设计，不是社区原文的实测数据。
+参考：[AI Infra 学习社区 · AI Systems Performance Engineering 第三章](https://se7en.mintlify.app/books/ai-systems-performance-engineering/chapters/ch03)。
+
+下表为阅读索引，后续实验与诊断是本文针对 HPC/Serving 的延伸设计，不是社区原文的实测数据。
 
 | 原文小节 | 本文对应及扩展 |
 | --- | --- |
@@ -520,7 +647,9 @@ for pinned in (False, True):
         print(pinned, non_blocking, gbps)
 ~~~
 
-如果要研究真实重叠，增加独立 copy stream 与 compute stream，用 CUDA Event 建立生产者/消费者依赖；在 DMA 完成之前不得修改或复用对应 host buffer。参见 [PyTorch CUDA semantics](https://docs.pytorch.org/docs/stable/notes/cuda)。
+如果要研究真实重叠，增加独立 copy stream 与 compute stream，用 CUDA Event 建立生产者/消费者依赖；在 DMA 完成之前不得修改或复用对应 host buffer。
+
+参见 [PyTorch CUDA semantics](https://docs.pytorch.org/docs/stable/notes/cuda)。
 
 **线程、IRQ 与容器资源。** 原文 §1.4 关注调度抖动。普通公平调度与实时 FIFO/RR 属于不同策略；Linux 6.6 起公平调度逐步转向 EEVDF，不能将历史 CFS 的红黑树选择规则直接当成所有新内核的实现。实时优先级可能饿死系统线程，不能在共享服务器随意设置。参见 [Linux EEVDF](https://docs.kernel.org/scheduler/sched-eevdf.html)。区分 affinity（在哪里运行）、quota（一定周期内可运行多久）、weight（竞争时相对份额）：
 
@@ -532,7 +661,13 @@ cat /proc/self/cgroup
 cat cpu.max cpu.stat cpuset.cpus.effective cpuset.mems.effective
 ~~~
 
-对 SGLang 来说，即使宿主机有 128 核，容器可运行的 CPU 集合及时间预算也可能远小于该值；nr_throttled 和 throttled_usec 的变化有助于发现 quota 抖动。IRQ、通信辅助线程与 tokenizer/scheduler 应根据设备局部性和实测热点分配，而非统一绑到同一组核。参见 [Linux cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html)。Kubernetes 层进一步涉及 Guaranteed QoS、CPU Manager static 策略（符合条件的整数 CPU 请求）和 Topology Manager 的 NUMA 对齐；资源配额、绑核与拓扑约束不是同一个功能。参见 [Kubernetes CPU Manager](https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/) 与 [Topology Manager](https://kubernetes.io/docs/tasks/administer-cluster/topology-manager/)。
+对 SGLang 来说，即使宿主机有 128 核，容器可运行的 CPU 集合及时间预算也可能远小于该值；nr_throttled 和 throttled_usec 的变化有助于发现 quota 抖动。
+
+IRQ、通信辅助线程与 tokenizer/scheduler 应根据设备局部性和实测热点分配，而非统一绑到同一组核。参见 [Linux cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html)。
+
+Kubernetes 层进一步涉及 Guaranteed QoS、CPU Manager static 策略（符合条件的整数 CPU 请求）和 Topology Manager 的 NUMA 对齐；资源配额、绑核与拓扑约束不是同一个功能。
+
+参见 [Kubernetes CPU Manager](https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/) 与 [Topology Manager](https://kubernetes.io/docs/tasks/administer-cluster/topology-manager/)。
 
 **Swap、文件缓存与 checkpoint。** 区分匿名内存压力、文件读取缓存和脏页写回。训练 checkpoint 的后台 staging 可能增加 Host DRAM 需求；异步保存并不消除数据复制、写入或一致性成本，需限制同时进行的 checkpoint。对于分布式 ETL，可把读取、解码、写入分别测量，避免把 page cache 命中的结果作为磁盘带宽。诊断时关注 vmstat 的 si/so、/proc/meminfo 的 Dirty/Writeback、iostat 的延迟及内存压力；系统级 dirty 阈值必须在授权环境内单独测试。参考原文 §1.5–1.6。
 
@@ -546,7 +681,11 @@ cat cpu.max cpu.stat cpuset.cpus.effective cpuset.mems.effective
 | jemalloc | size class、tcache、arena、slab/extent | 分配热点、碎片、retained memory |
 | TCMalloc | 本地缓存、共享缓存、页级后端 | 现代版本可用 per-CPU cache；勿与 gperftools 旧实现混同 |
 
-jemalloc 和 TCMalloc 不保证更快；arena、缓存和回收策略存在吞吐与常驻内存的取舍。RSS 高不必然是泄漏，也可能是 allocator 保留、文件映射或 pinned pool。对短生命周期的 tokenizer buffer、JSON 对象、ETL batch，先采样分配频次和生命周期，再比较默认 allocator、替代 allocator、对象复用三个实验。LD_PRELOAD 仅影响可被动态替换的相关分配路径，不代表替换 GPU allocator 或所有 Python 对象分配。参考 [jemalloc 手册](https://jemalloc.net/jemalloc.3.html) 与 [TCMalloc 设计](https://google.github.io/tcmalloc/design.html)。
+jemalloc 和 TCMalloc 不保证更快；arena、缓存和回收策略存在吞吐与常驻内存的取舍。RSS 高不必然是泄漏，也可能是 allocator 保留、文件映射或 pinned pool。
+
+对短生命周期的 tokenizer buffer、JSON 对象、ETL batch，先采样分配频次和生命周期，再比较默认 allocator、替代 allocator、对象复用三个实验。
+
+LD_PRELOAD 仅影响可被动态替换的相关分配路径，不代表替换 GPU allocator 或所有 Python 对象分配。参考 [jemalloc 手册](https://jemalloc.net/jemalloc.3.html) 与 [TCMalloc 设计](https://google.github.io/tcmalloc/design.html)。
 
 上述代码和实验方案是学习用途，尚未在鲲鹏或 GPU 实机运行；本文没有把来源中的平台结果或经验参数当成自己的实测。
 
@@ -564,7 +703,9 @@ jemalloc 和 TCMalloc 不保证更快；arena、缓存和回收策略存在吞�
 
 ### CPU 直接推理：为什么 Decode 经常碰到 DDR 带宽？
 
-假设一个 7B 模型的裸权重为 INT4，约 3.5 GB。在 batch=1、每轮基本重读权重的简化条件下，如果有效内存带宽 100 GB/s，单次权重读取就约 35 ms，对应乐观上限约 28.6 token/s。不含 KV、量化元数据、解量化计算、缓存和调度；实际不同 batch 或 MoE 不能直接套用。CPU 推理优化首先要判断是数据搬不动，还是 SIMD/量化 kernel 不够高效。
+假设一个 7B 模型的裸权重为 INT4，约 3.5 GB。在 batch=1、每轮基本重读权重的简化条件下，如果有效内存带宽 100 GB/s，单次权重读取就约 35 ms，对应乐观上限约 28.6 token/s。
+
+不含 KV、量化元数据、解量化计算、缓存和调度；实际不同 batch 或 MoE 不能直接套用。CPU 推理优化首先要判断是数据搬不动，还是 SIMD/量化 kernel 不够高效。
 
 <details class="hybrid-question" markdown="1" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:16px 0">
 <summary style="cursor:pointer;font-weight:650">展开 CPU 推理算子、llama.cpp 与 Weight Offload</summary>
@@ -579,7 +720,9 @@ LLM 可完全运行于 CPU，也可将部分权重/算子放到 CPU、其余放�
 | MoE | expert 调度、稀疏访问、权重驻留、NUMA |
 | Sampling | top-k/top-p、归约与随机数、避免不必要同步 |
 
-低 batch 的 Decode 常需反复读取权重。粗略假设 7B 参数、4 bit 权重、每轮生成 1 token，裸权重约 3.5 GB；若有效内存带宽 100 GB/s，仅权重读取的理想时间约 35 ms，对应约 28.6 token/s 的乐观带宽上限。未计入量化元数据、KV、计算、缓存、运行时和其他开销；也不能直接套到高 batch 或 MoE。量化减少权重 bytes，但解量化、精度与 kernel 支持同样重要。
+低 batch 的 Decode 常需反复读取权重。粗略假设 7B 参数、4 bit 权重、每轮生成 1 token，裸权重约 3.5 GB；若有效内存带宽 100 GB/s，仅权重读取的理想时间约 35 ms，对应约 28.6 token/s 的乐观带宽上限。
+
+未计入量化元数据、KV、计算、缓存、运行时和其他开销；也不能直接套到高 batch 或 MoE。量化减少权重 bytes，但解量化、精度与 kernel 支持同样重要。
 
 CPU offload 可增加容量，也可能受 DDR、PCIe 和同步约束。必须区分 CPU **执行**专家/层与 CPU DRAM **保存**权重、KV；后者可能仍由 GPU 计算。
 
@@ -598,7 +741,11 @@ CPU offload 可增加容量，也可能受 DDR、PCIe 和同步约束。必须�
 | Host dispatch | launch、同步与空泡 | CUDA Graph、Overlap |
 | Output | SSE、网络、反分词 | 输出队列及 client 读取速率 |
 
-以前压测关注过 tokenizer worker 设为 32；它增加服务端 CPU 并行度，不是 GPU 并行参数，历史实际启动脚本仍待核对。Rust 压测端与 Rust 服务端是不同优化；Python Fast Tokenizer 底层也可能是 Rust。CUDA Graph 减少重复 launch；Overlap Scheduler 在依赖允许时隐藏 CPU 调度时间。例如 CPU 2 ms、GPU 5 ms，理想稳态步长由 7 ms 接近 5 ms，但 GPU 继续优化后 CPU 可能成为新瓶颈。
+以前压测关注过 tokenizer worker 设为 32；它增加服务端 CPU 并行度，不是 GPU 并行参数，历史实际启动脚本仍待核对。
+
+Rust 压测端与 Rust 服务端是不同优化；Python Fast Tokenizer 底层也可能是 Rust。CUDA Graph 减少重复 launch；Overlap Scheduler 在依赖允许时隐藏 CPU 调度时间。
+
+例如 CPU 2 ms、GPU 5 ms，理想稳态步长由 7 ms 接近 5 ms，但 GPU 继续优化后 CPU 可能成为新瓶颈。
 
 <details class="hybrid-question" markdown="1" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:16px 0">
 <summary style="cursor:pointer;font-weight:650">展开 SGLang Host：长上下文 Tokenizer、Rust、CUDA Graph 与 Overlap 的细节</summary>
@@ -616,17 +763,27 @@ GPU 上主要执行模型 forward、KV 读写及部分 sampling；具体边界�
 
 BPE 需要处理 pre-tokenization、词表查询、依赖顺序的 merge 及变长输出。批量、多 worker 可提高 CPU 供给，但并非每个输入都适合单请求内部并行。
 
-以 SGLang 为例，曾关注 `--tokenizer-worker-num 32` 这样的配置：这里 32 是待核对实际启动脚本的候选值，不是实测最优。应先检查 `python -m sglang.launch_server --help` 或对应 commit 的参数。单独扫描 1/8/16/32 worker，核对内层 tokenizer 线程池、CPU affinity、IPC 和内存占用；多进程与内部线程同时扩张可能反而降低吞吐。
+以 SGLang 为例，曾关注 `--tokenizer-worker-num 32` 这样的配置：这里 32 是待核对实际启动脚本的候选值，不是实测最优。
+
+应先检查 `python -m sglang.launch_server --help` 或对应 commit 的参数。单独扫描 1/8/16/32 worker，核对内层 tokenizer 线程池、CPU affinity、IPC 和内存占用；多进程与内部线程同时扩张可能反而降低吞吐。
 
 Rust Benchmark Client 改变的是**压测端**请求发送、连接及 SSE 解析路径；Rust Server 改变的是**服务端** frontend/runtime；Hugging Face Fast Tokenizer 本身通常已有 Rust 实现，即使 Python 调用它，也不等于所有编码都由 Python 解释器执行。不能把 Python GIL 概括为所有热点的唯一根因。
 
-60K prompt 的 32 个请求对应约 192 万输入 token 的规模（假定均为 60K token）。在长上下文前端，按 requests/s、input tokens/s、文本 bytes/s、p95 encode 时间分别观察；不能只用 GPU output tokens/s 判断 tokenizer 性能。预编码 token IDs 可以隔离部分前端成本，但可能绕过 chat template 或其他路径，需保证同一实际输入。
+60K prompt 的 32 个请求对应约 192 万输入 token 的规模（假定均为 60K token）。在长上下文前端，按 requests/s、input tokens/s、文本 bytes/s、p95 encode 时间分别观察；不能只用 GPU output tokens/s 判断 tokenizer 性能。
 
-Eager 模式下 CPU 逐算子提交 kernel；GPU kernel 很短时，Host dispatch 延迟可能在关键路径上。CUDA Graph 捕获可重放任务，降低重复 launch 管理开销，而不是提高硬件峰值 FLOPS。动态 shape、内存地址、batch bucket、显存额外占用都影响适用性。
+预编码 token IDs 可以隔离部分前端成本，但可能绕过 chat template 或其他路径，需保证同一实际输入。
 
-Overlap Scheduler 试图让 CPU 调度与 GPU forward 重叠。在理想稳态且依赖允许时，step time 从 T_cpu + T_gpu 接近 max(T_cpu, T_gpu)。示例 CPU 2 ms、GPU 5 ms：7→5 ms，理论 1.4×；若 GPU 优化为 1 ms，CPU 2 ms 成为瓶颈。真实结果还受事件、依赖和排队影响。
+Eager 模式下 CPU 逐算子提交 kernel；GPU kernel 很短时，Host dispatch 延迟可能在关键路径上。
 
-Prefill 大计算往往更易摊销 launch 开销，Decode 高频短 step 更可能受 Host 开销，但高并发或长上下文 Decode 也可能 GPU/通信 bound。PD 分离需要分别评估两侧 frontend、scheduler、KV transfer 与 NIC，而不是只比较 GPU 算力。
+CUDA Graph 捕获可重放任务，降低重复 launch 管理开销，而不是提高硬件峰值 FLOPS。动态 shape、内存地址、batch bucket、显存额外占用都影响适用性。
+
+Overlap Scheduler 试图让 CPU 调度与 GPU forward 重叠。在理想稳态且依赖允许时，step time 从 T_cpu + T_gpu 接近 max(T_cpu, T_gpu)。
+
+示例 CPU 2 ms、GPU 5 ms：7→5 ms，理论 1.4×；若 GPU 优化为 1 ms，CPU 2 ms 成为瓶颈。真实结果还受事件、依赖和排队影响。
+
+Prefill 大计算往往更易摊销 launch 开销，Decode 高频短 step 更可能受 Host 开销，但高并发或长上下文 Decode 也可能 GPU/通信 bound。
+
+PD 分离需要分别评估两侧 frontend、scheduler、KV transfer 与 NIC，而不是只比较 GPU 算力。
 
 </details>
 
@@ -635,14 +792,21 @@ Prefill 大计算往往更易摊销 launch 开销，Decode 高频短 step 更可
 
 ### Offloading 到底卸载什么？
 
-CPU 作为存储层与 CPU 作为计算设备是两回事。HiCache L1 是 GPU HBM、L2 是 Host DRAM、L3 是配置的存储后端；它不是 CPU 片上 L1/L2/L3。KV Offload 通常只搬数据，模型 Forward 仍在 GPU。GPU Compute Offload 则把原本 CPU 执行的任务移到 GPU，例如批量过滤、hash 或部分 tokenization。Embedding 本身可能就是 GPU 神经网络推理。
+CPU 作为存储层与 CPU 作为计算设备是两回事。HiCache L1 是 GPU HBM、L2 是 Host DRAM、L3 是配置的存储后端；它不是 CPU 片上 L1/L2/L3。
 
-比较卸载成本时不能只比较单个 kernel。若 H2D、D2H、布局转换、同步与排队的总成本超过 CPU 原路径的节省，就可能负收益。若数据在设备上长期驻留、批量大、流水能重叠，结果可能完全不同。详见 [异构计算全景](/blog/2026/12/06/heterogeneous-inference-efficiency/) 与 [HiCache 官方设计](https://docs.sglang.io/docs/advanced_features/hicache_design)。
+KV Offload 通常只搬数据，模型 Forward 仍在 GPU。GPU Compute Offload 则把原本 CPU 执行的任务移到 GPU，例如批量过滤、hash 或部分 tokenization。Embedding 本身可能就是 GPU 神经网络推理。
+
+比较卸载成本时不能只比较单个 kernel。若 H2D、D2H、布局转换、同步与排队的总成本超过 CPU 原路径的节省，就可能负收益。
+{: .cpu-key }
+
+若数据在设备上长期驻留、批量大、流水能重叠，结果可能完全不同。详见 [异构计算全景](/blog/2026/12/06/heterogeneous-inference-efficiency/) 与 [HiCache 官方设计](https://docs.sglang.io/docs/advanced_features/hicache_design)。
 
 <details class="hybrid-question" markdown="1" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:16px 0">
 <summary style="cursor:pointer;font-weight:650">展开离线 ETL：计算卸载、显存容量、Spilling 与分布式数据引擎</summary>
 
-这里将 Serving 的 CPU 瓶颈延伸到数据生产侧：CPU 原先承担清洗、字符串处理、hash、filter、tokenization 等任务；GPU 擅长高并行度的批量运算，但不是所有算子都适合迁移。Embedding 模型本身通常可用 GPU forward，不能把所有向量化都称为 CPU 任务。
+这里将 Serving 的 CPU 瓶颈延伸到数据生产侧：CPU 原先承担清洗、字符串处理、hash、filter、tokenization 等任务；GPU 擅长高并行度的批量运算，但不是所有算子都适合迁移。
+
+Embedding 模型本身通常可用 GPU forward，不能把所有向量化都称为 CPU 任务。
 
 串行近似：T_gpu_path = T_H2D + T_kernel + T_D2H + T_conversion + T_sync。只有低于 T_cpu_path 才有端到端收益；pipeline 重叠后，应分析关键路径与稳态吞吐。
 
@@ -653,7 +817,11 @@ CPU 作为存储层与 CPU 作为计算设备是两回事。HiCache L1 是 GPU H
 | Embedding | GEMM、batch 与显存 | 模型并行、批推理、驻留 |
 | PB 级数据 | HBM 容量、I/O、Shuffle | streaming、spilling、backpressure、容错 |
 
-RAPIDS libcudf、Spark RAPIDS Accelerator 和 Ray Data 是可研究的公开参考实现，不代表任何公司的内部架构。ETL 更关心 GB/s、samples/s、成本/TB、数据一致性及任务重试；Serving 更关注 TTFT、TPOT、SLO Goodput。共同点是资源调度和数据供给不能阻塞计算。更深入的 H2D、TMA、MTE 和异构流水线见本文开头两篇关联文章。
+RAPIDS libcudf、Spark RAPIDS Accelerator 和 Ray Data 是可研究的公开参考实现，不代表任何公司的内部架构。
+
+ETL 更关心 GB/s、samples/s、成本/TB、数据一致性及任务重试；Serving 更关注 TTFT、TPOT、SLO Goodput。
+
+共同点是资源调度和数据供给不能阻塞计算。更深入的 H2D、TMA、MTE 和异构流水线见本文开头两篇关联文章。
 
 </details>
 
@@ -662,6 +830,7 @@ RAPIDS libcudf、Spark RAPIDS Accelerator 和 Ray Data 是可研究的公开参�
 {: #profiling}
 
 不要直接把 CPU 使用率高当成性能问题，也不要因为 GPU 有空泡就直接认定是 CPU。先明确 workload 与目标指标，然后看关键路径到底是算、存、等，还是数据供给。每次只改一个可控变量，先验证正确性，再看真实端到端收益。
+{: .cpu-key }
 
 | 看到的现象 | 应该先查 | 可能的工具 |
 | --- | --- | --- |
@@ -697,7 +866,9 @@ perf report
 nvidia-smi topo -m
 ~~~
 
-perf 需要相应权限，PMU 事件因 CPU、内核和虚拟化而变化，cache-misses 不直接等于 DRAM bytes。对 scheduler worker 可用线程级统计；用 nsys 对齐 Host API、GPU kernel、memcpy 和同步时间线。昇腾可结合 msprof。容器中还要确认 cgroup CPU quota/cpuset，避免误把宿主机总核数当作进程可用核数。
+perf 需要相应权限，PMU 事件因 CPU、内核和虚拟化而变化，cache-misses 不直接等于 DRAM bytes。对 scheduler worker 可用线程级统计；用 nsys 对齐 Host API、GPU kernel、memcpy 和同步时间线。
+
+昇腾可结合 msprof。容器中还要确认 cgroup CPU quota/cpuset，避免误把宿主机总核数当作进程可用核数。
 
 **8.2 NUMA 调优不是只运行一条绑核命令**
 
