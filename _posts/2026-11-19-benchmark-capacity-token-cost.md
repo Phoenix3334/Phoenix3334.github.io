@@ -83,6 +83,34 @@ ITL（Inter-Token Latency）观察相邻输出事件间的停顿，TPOT 则是�
 
 读懂统计口径只是第一步。下一步才是：这样的速度能不能稳定用于生产？
 
+### vLLM vs SGLang：前缀复用必须放进 Benchmark 协议
+
+阅读材料 [Spheron 的 2026 年引擎横评](https://www.spheron.network/blog/vllm-vs-sglang-2026/) 将随机/独立 Prompt 与共享系统前缀分开测试。其较早版本使用单张 H100 SXM 80GB、Llama 3.3 70B FP8、vLLM 0.18.0 与 SGLang 0.5.9；在 C50 独立 Prompt 下报告 1,850 vs 1,920 tok/s，而 80% 请求共享 512-token 前缀时，TTFT p50 为 310 vs 195 ms、p95 为 580 vs 340 ms（后者相对下降约 37% 与 41%）。
+
+这里的结果是第三方特定工作点，不是本人复测。主要 TTFT 对照未启用 vLLM APC，文中仅另报 C10 开启 APC 后差距缩小；不能把前者的差距归因于 Radix Tree 相对 Block Hash 的纯收益，更不能把“60% 前缀重叠率”当成普适选型阈值。早期版本关于硬件/模型/投机解码支持的评价也不能直接用于当前版本。分页和前缀索引的机制区别见 [Attention 专题第 8 节](/blog/2026/11/19/attention-from-gqa-to-kimi-k31/)。
+
+更值得关注的是同一机构 2026-12-07 发布的 [vLLM 0.34.0 vs SGLang 1.0.0 on Real Coding Agents](https://www.spheron.network/research/vllm-vs-sglang-coding-agents/)。其 H200、Qwen3-Coder-30B-A3B-Instruct-FP8 实验报告：随机 4096/256 workload 在 C32 接近，而真实多轮 Agent trace 的表现随并发及指标改变。不能将某个并发上的吞吐领先推广到全部 SLO；下表为其 AgentX、0.90 HBM 设置、vLLM bs=64 对照的部分数据。
+
+| Concurrency | vLLM / SGLang Output TPS | vLLM / SGLang p50 TTFT | vLLM / SGLang steady hit | vLLM / SGLang Goodput (req/s) |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 208.0 / 190.3 | 428 / 241 ms | 88.2% / 92.5% | 0.379 / 0.403 |
+| 32 | 181.4 / 152.3 | 545 / 418 ms | 78.6% / 73.7% | 0.185 / 0.119 |
+| 48 | 89.2 / 130.7 | 3190 / 1300 ms | 43.3% / 53.0% | 0.011 / 0.006 |
+
+C48 的 SGLang Output TPS 较高，但该实验定义下 Goodput 反而较低；必须结合延迟尾部与 Goodput 定义判断。关闭跨轮缓存的独立消融也说明两套引擎都严重依赖前缀复用，而非一套引擎有缓存另一套没有。以上均为第三方报告，不代表对两款框架的独立验证。
+
+建议将公平的引擎比较分为如下实验：
+
+| 维度 | 固定或扫参内容 |
+| --- | --- |
+| 基线 | 同模型/权重、精度、GPU、拓扑、版本、上下文及 SLO；记录实际 Backend、Graph 与并行策略 |
+| 无复用对照 | 双方均关闭跨请求前缀复用，或确保唯一 Prompt；随机数据固定种子 |
+| 复用对照 | 双方 APC/Radix 开启，扫前缀长度、请求重叠比例、分支深度、到达率及冷/热缓存 |
+| 容量压力 | 固定实际 KV/State 容量或分别记录预算；观察 eviction、preemption、recompute 与 host offload |
+| 结果 | Request overlap、实际 reused prompt tokens、TTFT/TPOT P50/P95/P99、Output TPS、Goodput、资源成本 |
+
+请求重叠比例（多少请求共享某段前缀）不是 Token 级缓存命中率（多少逻辑输入 Token 实际被复用）。有效输入 TPS 可计入缓存命中的逻辑 Token，而实际新计算的 Prefill TPS 应单列；两者分母和物理工作量不同。对 Agent/RAG，还要固定模板、工具定义、动态时间戳位置、多模态标识和 cache-aware routing。只有相同 SLO 下每单位成本完成的有效请求才适合进入最终 TCO 决策。
+
 ## 2. 从“每秒多少 Token”到“每天能交付多少产能”
 
 报告给出 GLM5.2 在 7K/2K 场景的单卡总吞吐 1,882.57 TPS。沿着这个数字向上推，集群规模就从单卡变成了日产能：
