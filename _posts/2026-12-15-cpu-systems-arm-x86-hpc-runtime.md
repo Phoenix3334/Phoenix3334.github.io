@@ -76,7 +76,9 @@ permalink: /blog/2026/12/15/cpu-systems-arm-x86-hpc-runtime/
 </details>
 <!-- infra-review-end -->
 
-<div class="focus-lead"><p>在鲲鹏上跑 FFTW 和 HPCG 时，为什么明明都是 192 核，改了线程、绑核和库之后性能却完全不同？后来做 SGLang 压测，为什么 GPU 还没吃满，Tokenizer 或 Python 客户端就可能先到极限？这两个问题其实可以用同一套 CPU 性能分析方法解释。</p></div>
+<div class="focus-lead"><p>第一次接触 CPU 性能调优是在鲲鹏上跑 FFTW 和 HPCG。后来在 SGLang 做压测，又遇到了 Tokenizer Worker、Python/Rust 客户端和 Host 调度的问题。一个是 CPU 自己算，一个是 CPU 给 GPU 供数，看似不同，其实都绕不开计算、访存和等待。</p></div>
+
+本文最想弄清楚的是：**CPU 的时间到底花在哪里？为什么有时要提高并行度，有时却要减少线程、改变内存布局，甚至把计算交给另一块设备？**
 
 <nav class="focus-jumps" aria-label="快速跳转"><a href="#architecture">01 CPU 怎么计算</a><a href="#memory-hierarchy">02 数据为什么慢</a><a href="#hpc">03 鲲鹏 HPC 实践</a><a href="#linux-tuning">04 Linux 调优</a><a href="#host">05 LLM 与 CPU</a><a href="#profiling">06 怎么定位</a></nav>
 
@@ -87,11 +89,20 @@ permalink: /blog/2026/12/15/cpu-systems-arm-x86-hpc-runtime/
 ## 01 · CPU 怎么计算：从 Arm / x86 到算子
 {: #architecture .focus-chapter}
 
-先从一个简单问题开始：一段 C++ 循环做矩阵运算，CPU 到底在忙什么？
+先看最普通的循环：`y[i] += a * x[i]`。这行代码看起来只做乘加，但机器还要计算地址、读取两个数组元素，再把结果写回去。
 
 CPU 并不是取一条指令、执行一条指令，再取下一条。现代高性能核心会预测分支、译码、重命名寄存器，并在依赖允许时乱序发射指令。整数 ALU 处理索引、控制和地址，浮点/FMA 单元处理数值计算，Load/Store 单元为它们供数。
 
-最终仍按架构要求提交结果。若下一条指令依赖尚未返回的 DRAM 数据，即使还有可用的算术单元，也可能无法推进。
+乱序执行能让互不依赖的指令先做，最后仍按架构要求提交结果。但如果整个依赖链都在等数据，核心就无法靠增加算术单元解决问题。
+
+| CPU 内部发生的事 | 哪些任务容易遇到 |
+| --- | --- |
+| 取指、译码、预测分支 | 不规则控制流、复杂解析 |
+| ALU、SIMD/FMA 执行 | 数学算子、向量化循环 |
+| Load/Store 等待数据 | 大数组、稀疏矩阵、随机查表 |
+| 流水线恢复、资源等待 | 分支错误预测、长依赖链 |
+
+这四项不是互斥的计时桶；现代乱序核心可以重叠它们。想知道是哪一项限制吞吐，需要看计数器和热点，而不是只看 CPU 利用率。
 
 <figure class="technical-figure"><a href="/assets/posts/cpu-systems-microarchitecture.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/cpu-systems-microarchitecture.svg" width="100%" alt="CPU 指令执行与缓存、NUMA、DRAM" loading="lazy" decoding="async"></a><figcaption>图 1 · 从程序到计算单元，再到内存 · <a href="/assets/posts/cpu-systems-microarchitecture.svg">查看高清图 ↗</a></figcaption></figure>
 
@@ -108,7 +119,11 @@ CPU 并不是取一条指令、执行一条指令，再取下一条。现代高�
 
 ISA 定义软件看见什么指令；微架构决定每周期能发射多少、Cache 怎样组织、延迟是多少。比如 128-bit NEON 一次可处理 4 个 FP32，256-bit AVX 可处理 8 个 FP32；一条 FMA 每元素计 2 FLOPs。
 
-但不能据此说 AVX CPU 一定比 ARM CPU 快两倍：内存带宽、频率、执行端口、编译器和库都影响实际吞吐。移植算子时先核对指令扩展，而不是凭芯片品牌推断。
+但不能据此说 AVX CPU 一定比 ARM CPU 快两倍。假设两个核心每周期都能完成一条向量 FMA，位宽更大的核心才有对应的理论计算优势；实际还要乘上有效频率、每周期指令吞吐及利用率。
+
+**移植算子时，通常有三个层次。** 首先用同一份 C/C++ 算法验证结果；然后由编译器自动向量化或调用适配 ISA 的 intrinsic；最后针对缓存、线程和平台数学库重新调参。BLAS 的接口可以一样，底层 microkernel 却不一样。
+
+鲲鹏的 KML 与 x86 的 oneMKL 都体现了这一点。不能把在其他 Arm CPU 上看到的 SVE/SME 特性直接写成鲲鹏 920 的硬件能力。
 
 <details class="hybrid-question" markdown="1" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:16px 0">
 <summary style="cursor:pointer;font-weight:650">深入：ISA、编译器、硬件计数器与 ARM/x86 适配</summary>
@@ -164,6 +179,8 @@ numactl --hardware
 GEMM 则不同。读取一个矩阵块后可以反复参与 FMA，复用高，就有机会把算力吃满。高性能 BLAS 一般将大矩阵切块，packing 成连续布局，最后交给寄存器 microkernel。
 
 CPU 的 Cache Blocking 与 GPU 的 Tiling 是类似思想，但 CPU Cache 主要由硬件管理，不等同于显式 GPU Shared Memory。
+
+例如计算一个 64×64 的 FP32 矩阵块，每个块约 16 KiB；A、B、C 三个块合计约 48 KiB。这只是工作集的粗略估算，不代表三个块一定驻留 L1——还要考虑其他数据、cache associativity、packing 与具体循环次序。通常多层 blocking 对应不同缓存层，最小的 microkernel 则尽量把 C 的部分累加值留在寄存器中。
 
 这就是 Roofline 的直觉：**先看每搬运一个字节能做多少计算，再看应该优化 FLOPS 还是带宽。** P ≤ min(峰值 FLOP/s, 带宽 × 算术强度)。延迟、同步和非规则访存还可能进一步压低实际性能。
 {: .cpu-key }
@@ -237,6 +254,16 @@ Amdahl：S(N) = 1 / (f + (1−f)/N)。若串行部分 5%，32 worker 的理想�
 
 主存用 DRAM；DDR 与 GPU HBM 都是 DRAM 技术，但接口、带宽及封装不同。SSD 是外部存储，不是一次 CPU Cache miss 自动访问的下一级硬件 Cache。
 
+| 层次 | 主要存放什么 | 为什么做这一层 |
+| --- | --- | --- |
+| Register | 当前计算的操作数与累加值 | 直接供指令使用 |
+| L1 / L2 | 高频访问数据与指令（依架构组织） | 降低核心等待 |
+| L3 / LLC | 较大工作集（共享方式依型号） | 减少 DRAM 流量 |
+| DDR / DRAM | 进程实际使用的主存 | 提供容量 |
+| SSD | 文件、数据集、持久化缓存 | 提供更大容量与持久性 |
+
+CPU 访问内存时通常以 cache line 为单位填充缓存。假设 cache line 为 64 B，顺序读取 FP32 数组的 16 个元素可以复用这一行；如果每次跳过整行，只访问其中一个元素，就可能搬 64 B 而只用 4 B。实际流量还取决于预取和缓存命中。
+
 <figure class="technical-figure"><a href="/assets/posts/cpu-systems-memory-tiers.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/cpu-systems-memory-tiers.svg" width="100%" alt="CPU、GPU 和软件 KV 缓存的存储层次" loading="lazy" decoding="async"></a><figcaption>图 2 · CPU L1/L2/L3 与 HiCache L1/L2/L3 名字相似，对象不同 · <a href="/assets/posts/cpu-systems-memory-tiers.svg">查看高清图 ↗</a></figcaption></figure>
 
 ### Cache Miss、TLB Miss、Page Fault 有什么不同？
@@ -255,6 +282,8 @@ TLB miss 可能需要查页表；Cache miss 需要向更远层级取数据；如
 Linux 的匿名页通常在首次写入时分配物理内存。因此一个主线程初始化所有数组、再让各 NUMA 域的 worker 并行计算，可能造成不理想的内存布局。
 
 可以尝试并行 first touch、MPI rank 绑定及显式内存策略，再用 numastat 与实际带宽验证。
+
+这里有个容易忽略的区别：**绑核决定线程在哪里跑，绑内存决定物理页从哪里分配。** 一个 CPU-bound 算子可能主要受执行资源影响；一个持续扫描 DRAM 的 HPCG 子任务则更值得先处理 NUMA 局部性。
 
 ### 为什么需要大页？它如何影响 FFT？
 
@@ -322,11 +351,22 @@ HPC 是一类高性能科学计算任务，不是某个算子。FFT 是频域转
 
 ### FFTW：为什么同一个 FFT 能跑出不同成绩？
 
-FFT 将 DFT 的典型复杂度由 O(N²) 降至 O(N log N)。但复杂度相同的实现，实际访问顺序、蝶形分解、codelet 和向量化路径可以不同。
+DFT 是将时域或空间域信号变成频域表示的变换；FFT 是更高效地计算 DFT 的算法。直接计算 DFT 要反复做复数乘加，典型复杂度 O(N²)。FFT 利用变换的数学结构，将计算拆成较小的子问题，典型复杂度 O(N log N)。
+
+以 radix-2 蝶形为例，一对复数输入 u、v 经旋转因子 w 处理后得到 u + wv 和 u − wv。不同 radix、分解顺序及 codelet 都可计算同一个变换，却可能带来不同的访存和 SIMD 效率。FFTW 就是在寻找适合当前机器与形状的执行组织。
 
 三维 FFT 常沿各个维度变换，某些方向连续、另一些方向跨 stride；分布式版本还可能涉及转置和通信。
 
-FFTW 的 Planner 会为给定形状与布局挑选执行方案。PATIENT 愿意多花规划时间，Wisdom 记录可复用的规划结果；这与 SGLang 的 CUDA Graph 不同，前者选择算法与计划，后者降低重复提交开销。但共同点都是先付准备成本，再摊销到重复执行。
+FFTW 的 Planner 会为给定形状与布局挑选执行方案。要理解我当时的 PATIENT 和 Wisdom 调参，需要先分清两段时间：
+
+| 阶段 | 做什么 |
+| --- | --- |
+| Planning | 在允许的搜索空间内选择 FFT 分解和执行方案 |
+| Execution | 反复使用已经生成的 plan 计算 FFT |
+
+ESTIMATE 主要使用估计，MEASURE 通过计时比较候选，PATIENT 进一步搜索；Wisdom 保存可复用的规划信息。详见 [FFTW Planner Flags](https://www.fftw.org/fftw3_doc/Planner-Flags.html) 与 [Wisdom](https://www.fftw.org/fftw3_doc/Words-of-Wisdom_002dSaving-Plans.html)。
+
+假设更好的 plan 多花 10 s 生成，但每次执行少用 30 ms，那么至少需要约 334 次执行才有净收益。这里是理论示例，不是历史压测数据。CUDA Graph 也有准备和重放，但它优化提交路径，不是 FFTW 那样选择数值算法。
 
 个人历史结果：256³，500 次测量，**80.965 → 555.001 GFLOP/s（6.85×）**。下面收起详细阶段记录、参数和项目链接。
 {: .cpu-result }
@@ -380,6 +420,17 @@ FFT 原始测试节点型号、每一阶段命令、线程数、编译 flags 和
 HPCG 从三维网格离散得到稀疏方程组 Ax=b，反复使用稀疏矩阵向量乘 SpMV、向量更新 WAXPBY、内积 DDOT 以及多重网格预条件 MG/SYMGS。
 
 SpMV 经列索引访问向量，复用和访问规律不像 GEMM；DDOT 还会引入跨 rank reduction，邻域需要 halo exchange。因而增加计算单元未必能减少整体等待。
+
+把 HPCG 的一轮迭代拆开理解：
+
+| 操作 | 数学意义 | 系统代价 |
+| --- | --- | --- |
+| SpMV | y = Ax | 读取稀疏矩阵及向量，间接访存 |
+| DDOT | x 与 y 的内积 | 本地归约、跨 rank AllReduce |
+| WAXPBY | w = αx + βy | 顺序数组读写，带宽 |
+| MG / SYMGS | 用预条件改善求解收敛 | 多层网格、扫描依赖与通信 |
+
+原项目报告中 MG 占约 78.7% 时间，因此仅优化一个占时很低的 WAXPBY，即使它的局部 GFLOP/s 提高很多，也不会等比例提高整个 HPCG 分数。要先看总耗时，再挑核心优化对象。
 
 MPI rank 可以拥有一个子域，OpenMP 线程负责子域内并行。Rank 太少可能让单进程跨 NUMA、线程同步变重；rank 太多会增加边界通信和元数据开销。
 
@@ -546,6 +597,8 @@ Arm64 Linux 基础页可依内核配置为 4/16/64 KiB 等，实际大页粒度�
 线程可能在等待 I/O、被 cgroup quota 节流、被中断或被其他进程抢占，而不是持续计算。CPU Affinity 是可运行的位置，CPU Quota 是可用时间预算，CPU Weight 是争用时的相对份额。
 
 假如容器能看到 128 个核心却只有很少的 CPU 时间预算，增加 worker 未必有效。
+
+例如 cgroup v2 的 `cpu.max = 400000 100000` 表示每 100 ms 周期的 CPU 时间配额约 400 ms，即平均相当于 4 个核心的执行时间；它不表示只允许使用固定 4 个核。多个线程可以在周期内快速耗尽配额，随后被节流。对照 `cpu.stat` 中的 throttling 增量才能进一步确认。
 
 CPU governor 影响活动时的频率策略，C-state 影响空闲态与唤醒成本；不能为了降低延迟就不加判断地关闭所有省电功能。IRQ 与 GPU/NIC 设备拓扑、通信线程、Tokenizer 线程的布局也应该联合看。
 
@@ -750,9 +803,19 @@ CPU offload 可增加容量，也可能受 DDR、PCIe 和同步约束。必须�
 
 以前压测关注过 tokenizer worker 设为 32；它增加服务端 CPU 并行度，不是 GPU 并行参数，历史实际启动脚本仍待核对。
 
-Rust 压测端与 Rust 服务端是不同优化；Python Fast Tokenizer 底层也可能是 Rust。CUDA Graph 减少重复 launch；Overlap Scheduler 在依赖允许时隐藏 CPU 调度时间。
+**先区分两种 CPU 瓶颈：请求供给跟不上，以及每一步 GPU 执行提交跟不上。**
+
+第一种发生在模型运行之前。BPE Tokenization 包含文本切分、词表查询、合并及变长输出。在 60K 输入的情况下，假设到达率为 10 requests/s，Tokenizer 每秒就需要处理约 60 万 input tokens；这个需求与输出 token/s 不同。32 个 worker 只是扩大服务端并行度，是否有效还取决于核心预算、内部线程池、IPC 和实际文本分布。
+
+Rust Benchmark Client 与 Rust Server 是两处优化。前者改变请求发送及流式响应解析，后者改变服务端控制路径；Python 调用的 Fast Tokenizer 自身也可能由 Rust 实现。换 Rust 不等于自动将所有 CPU 瓶颈消除。
+
+第二种发生在模型执行过程中。CUDA Graph 降低重复 Host launch 开销；Overlap Scheduler 在依赖允许时把下一步 CPU 准备工作与 GPU Forward 重叠。前端吞吐提高不代表 scheduler 一定更快，Graph 加速也不代表 Tokenizer 更快。
 
 例如 CPU 2 ms、GPU 5 ms，理想稳态步长由 7 ms 接近 5 ms，但 GPU 继续优化后 CPU 可能成为新瓶颈。
+
+如果单步 GPU 已缩短到 1 ms，CPU 调度仍需 2 ms，那么即使继续优化 GPU kernel，理想稳态也难突破 2 ms。这个例子只描述可重叠的稳定流水线，真实 Decode 还存在 token 依赖、同步与动态 batch。
+
+**对我之前的 PD 分离压测而言**，Prefill 的 60K 长输入同时考验 Tokenizer 供给、GPU 计算和 KV 传输；Decode 则不断执行调度、采样、输出，可能更敏感于 Host dispatch，但大 batch、长历史 KV 和专家通信仍可能占主导。不能只凭 P/D 名字判断瓶颈。
 
 <details class="hybrid-question" markdown="1" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:16px 0">
 <summary style="cursor:pointer;font-weight:650">展开 SGLang Host：长上下文 Tokenizer、Rust、CUDA Graph 与 Overlap 的细节</summary>
@@ -806,7 +869,11 @@ KV Offload 通常只搬数据，模型 Forward 仍在 GPU。GPU Compute Offload 
 比较卸载成本时不能只比较单个 kernel。若 H2D、D2H、布局转换、同步与排队的总成本超过 CPU 原路径的节省，就可能负收益。
 {: .cpu-key }
 
-若数据在设备上长期驻留、批量大、流水能重叠，结果可能完全不同。详见 [异构计算全景](/blog/2026/12/06/heterogeneous-inference-efficiency/) 与 [HiCache 官方设计](https://docs.sglang.io/docs/advanced_features/hicache_design)。
+若数据在设备上长期驻留、批量大、流水能重叠，结果可能完全不同。
+
+例如 CPU 原来处理一个 batch 要 10 ms，GPU kernel 只用 1 ms，但 H2D/D2H 与转换一共需要 11 ms，则串行路径约 12 ms，反而慢。若下游算子直接消费设备数据，省去 8 ms 回传及转换，路径才可能降到约 4 ms。数字为示意，实际要测端到端而非假设 PCIe 满带宽。
+
+这也是数据引擎想做 GPU 化时，不能只移植单个 filter 或 tokenizer kernel 的原因：需要看整个算子链是否能保持设备驻留、批量化和流水线，CPU 保留适合的控制逻辑。详见 [异构计算全景](/blog/2026/12/06/heterogeneous-inference-efficiency/) 与 [HiCache 官方设计](https://docs.sglang.io/docs/advanced_features/hicache_design)。
 
 <details class="hybrid-question" markdown="1" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:16px 0">
 <summary style="cursor:pointer;font-weight:650">展开离线 ETL：计算卸载、显存容量、Spilling 与分布式数据引擎</summary>
@@ -891,6 +958,22 @@ numactl --cpunodebind=0 --membind=0 ./benchmark
 
 </details>
 
+
+### 一个实用的 SGLang 排查顺序
+
+假设吞吐达到平台期，但 GPU Timeline 还存在空隙。先不要一次把 worker、CUDA Graph 和 max-running-requests 都改掉，否则最终不知道哪一个生效。
+
+| 对照 | 固定什么、看什么 | 能支持的判断 |
+| --- | --- | --- |
+| Python / Rust client | 同输入、输出、到达率；核对实际发送速率与服务端收包 | 压测端是否限制供给 |
+| 文本 / 预编码 Token IDs | 相同模型输入 token；记录排队与编码时间 | Tokenization 及相关前处理成本 |
+| Worker 1 / 8 / 16 / 32 | 同 client、相同 CPU 配额；观察每核和队列 | 服务端并行度是否有效 |
+| CUDA Graph 开 / 关 | 固定 batch、精度、模型后端；观察 launch gap | Host dispatch 是否在关键路径 |
+| Overlap 开 / 关 | 固定其他配置；对齐 CPU/GPU 时间线 | 可隐藏的 CPU 调度开销 |
+
+这些实验是诊断方案，不是我当时已经跑过的完整对照。Tokenizer batch encode、dynamic batching 等参数应以所用 SGLang commit 的 server arguments 和 `--help` 为准，不能假定不同版本的默认行为一致。可查阅 [SGLang TokenizerManager 源码](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/managers/tokenizer_manager.py)。
+
+CPU 侧先用 pidstat 找热线程，再用 perf 看 cycles、instructions、branch/cache/TLB 事件，必要时记录调用栈；GPU 侧用 nsys 看 launch、memcpy、同步和 kernel 时间线。PMU 支持的事件依平台而变，具体见 [perf stat 手册](https://man7.org/linux/man-pages/man1/perf-stat.1.html)。
 
 <span id="practice"></span>
 
