@@ -353,6 +353,65 @@ Worker Agent 可以探索 Tile、Warp、Fusion 和通信策略，但不能修改
 
 
 
+### 11.2 · 昇腾 CANNBot：从固定 DAG 到预算约束的自进化搜索
+
+读完《昇腾系列 157：从固定流水线到自进化——拆解 CANNBot 社区的 5 个算子自动优化插件与 DSH 工作台》，我发现它提供了一个与上述内外双循环相吻合的 NPU 侧工程案例。公开入口为 [CANNBot 应用仓](https://gitcode.com/cann/cannbot)；[社区插件目录说明（dsh 分支快照）](https://gitcode.com/zhou-qilong/cannbot/blob/dsh/docs/community-plugins.md) 和 [AutoResearch 原始合入 PR #653](https://gitcode.com/cann/cannbot-skills/pull/653) 可辅助理解。插件迁移与实现仍在演进，以下是阅读笔记与个人抽象，不是本人已部署该系统的声明。
+
+<figure class="technical-figure">
+  <a href="/assets/posts/cannbot-kernel-search-harness.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/cannbot-kernel-search-harness.svg" width="100%" alt="算子候选搜索、独立设备评测、版本晋升、CI 交付和 DSH 控制面" loading="lazy" decoding="async"></a>
+  <figcaption>图 5a · 固定验收契约包围动态搜索循环，内层选出候选，外层负责交付。个人重新绘制的工程示意。<a href="/assets/posts/cannbot-kernel-search-harness.svg" target="_blank" rel="noopener noreferrer">查看高清图 ↗</a></figcaption>
+</figure>
+
+| 路线 | 主要责任 | 搜索或执行方式 |
+| --- | --- | --- |
+| ops-perf-optimize（官方） | 稳定调优与工程交付 | 基线、工程剥离、诊断、实施验证、工程恢复；精度与逐 case 防退化 |
+| kernel-target-driven-rsi | 有约束的递归自改进 | Math / Dataflow / Tiling 搜索；Cost Model 剪枝，真实设备复测后晋升 |
+| autoresearch | 轻量多轮实验编排 | Plan → Edit → Eval → Keep / Discard / Fail；隔离设备租约 |
+| collaborative-agent-kernel-evolution（CAKE2） | 协作式 Ascend C 搜索 | 将方案、实现与评估职责拆开 |
+| ascendc-ops-perf-evolution | 原生 Ascend C 性能迭代 | 多轮探索候选 |
+| triton-auto-evolve / triton-optimizer | Triton-Ascend 调优 | DSL 级搜索与迭代 |
+
+表中 RSI、五阶段划分及 DSH 细节主要依据上述系列文章的阅读材料；AutoResearch 的远端评测、正确性校验、多轮状态管理可在 #653 中交叉核查。未对五个插件逐一运行验证，也不将插件数量当作当前版本的固定事实。所谓“自进化”是候选实现的迭代搜索，不意味着 Agent 模型权重在每次实验中自行更新，更不意味着已找到全局最优或 SOTA。
+
+### 11.3 · 让 Git、Benchmark 和 Markdown 成为搜索基础设施
+
+对于成熟算子仓库，不必每轮重新编写一套精度脚本或 benchmark。先锁定维护者认可的 Reference、输入分布、shape、dtype、layout、容差、目标设备和评测协议，再让 Agent 重用它们进行迭代。Git 管理候选与父代版本，JSON/原始日志提供机器可读证据，Markdown 汇总假设、结果、失败原因和后续动作，而非替代原始测量。
+
+~~~text
+baseline + frozen evaluator + device budget
+    -> profile / plan -> edit isolated candidate -> build
+    -> correctness + repeated on-device benchmark
+    -> KEEP | DISCARD | FAIL | INCONCLUSIVE
+    -> record artifacts and reasons -> replan or stop
+    -> independent PR CI / review / release
+~~~
+
+Cost Model 可以估计 DMA 对齐、UB/L1 容量、Tiling、搬运与计算的重叠；先排除明显不可行或低价值的候选，再消耗 NPU/GPU 时间。预测与实测之间的误差用于校准模型，但不能让预测得分替代上板结果。设备租约负责避免搜索任务相互抢卡；环境、温度、频率、预热和重复次数仍需要控制。
+
+**晋升规则应在搜索前冻结。** 例如以配对延迟的相对改善为指标，要求精度与覆盖全部通过、改善超过预设 margin 且复测证据稳定，同时任何必测 case 不得超出允许退化范围；仅均值提高但关键 shape 退化的候选不能自动晋升。未执行的测试、编译/基础设施失败、数值错误、性能无收益、结果不稳定应区分状态。候选晋升仅更新特定 workload / 架构范围的最佳版本指针；不删除失败记录，也不直接等同于 merge 或上线。
+
+CANN-Bench 的硬件锚定评分可以作为候选排名的参考；如果目标是接近芯片极限，还应结合真实 workload、算子延迟、带宽与计算利用率。没有统一的测试协议、有效硬件上界和对照实现，就不能根据某个分数宣称 SOTA。
+
+### 11.4 · DSH 工作台：控制面与设备执行面
+
+阅读材料中的 DSH（DeepSeek Harness 工作台）案例将本地交互与远端 Linux/NPU 环境分离：SSH 连接后部署匹配版本的服务端，远端任务状态独立于桌面连接；工作流目录与工作流包分离，完整性校验及原子版本切换用于管理安装与回退。Python 编排器维护 DAG 依赖、重试、回退与裁决，节点可由原生子 Agent 执行。这里的细节为文章所述实现，不是本人测试过的 DSH 部署配置。
+
+这种分层和 GPU Runner / Slurm / K8s 的思路相通：控制面选择实验、持有租约和保存证据，执行面绑定真实设备完成编译与评测。包 Hash 校验只能确认内容与预期摘要一致，不等于来源天然可信；仍需要可信发布渠道、权限隔离和审查。设备侧失败或断线也必须明确任务状态，不能视为成功。
+
+### 11.5 · 回到实际 PR：算子精度与性能到底怎样验收？
+
+以我已合入的 [SGLang #43786：Inverse RoPE + FP8 wo_a Activation Quantization](https://github.com/sgl-project/sglang/pull/43786) 为例，融合目标不是重新设计算法，而是减少中间 BF16 Activation 的全局内存读写与一次 Launch。必须保留 BF16 舍入边界及 UE8M0 Packed Scale 布局。
+
+| 验收层 | 该案例的证据 |
+| --- | --- |
+| 数值与布局 | 对比原生产路径 FP8 code、packed scale 与 stride，覆盖 8 种 token 数及 2 种 group 数 |
+| Runtime | CUDA Graph capture 后更新输入再 replay；避免静态捕获旧值 |
+| 上游 Kernel CI | B200 对应测试文件 7/7 通过 |
+| Serving A/B | 历史 8×B300 backport，60k input / 1 output、C16，input TPS +1.61%、median TTFT 均值 -1.54% |
+| 证据边界 | 历史 backport 早于最终重构，最终合入实现未独立复测完整模型性能；一次早期 greedy baseline 差异未定位 |
+
+这也解释了面试中“如何评判算子精度和性能”的两层答案：先交代 Evaluation 的具体契约（参考实现、数值/布局、GPU 时间与 E2E 回归），再交代 Harness 如何复用现成测试、隔离候选、自动验收、记录实验和回滚。无需每轮手算误差或重写脚本，但必须知道现有裁判覆盖什么、不覆盖什么。
+
 ## 12 · Model CI/CD：从数据到训练、评测和部署
 
 此前主要讨论 Runtime、Kernel 与通信库的 CI。模型生产流水线则以权重为产物：数据变化，即使代码不变，也可能需要重新训练。这里借鉴《AI Infra 学习记录 Day35：CI/CD for ML》提供的 Llama-3-8B 客服 SFT 场景，以下为重新整理的工程设计，非实测或内部系统。
