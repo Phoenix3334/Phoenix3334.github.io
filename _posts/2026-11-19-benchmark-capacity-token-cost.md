@@ -8,6 +8,52 @@ tags: [LLM-Inference, Benchmarking, Capacity-Planning, TCO, Performance-Engineer
 pin_order: 1
 ---
 
+<!-- infra-review-start -->
+<details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 6 个问题（点击展开）</summary>
+<div style="padding-top:8px">
+<p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>昨天面试 · PD 分离与压测</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · Prefill 与 Decode 分开 benchmark，怎么解释？</strong></summary>
+<p><strong>参考回答：</strong>固定负载与模型，P 侧重点是大量已知 token 的计算与输入 TPS、TTFT；D 侧每轮普通 AR 约处理 B 个新位置，受权重/KV、通信及 batch 影响，关注 Output TPS、TPOT/ITL。分别扫描并发与阶段配置，在延迟 SLO 下找有效工作点。P/D 配比按请求服务率与 ISL/OSL 计算，不直接相除 input/output TPS。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/tco-throughput-denominator.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/tco-throughput-denominator.svg" width="100%" alt="复习示意图：tco-throughput-denominator" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · P 和 D 调参分别看什么？</strong></summary>
+<p><strong>参考回答：</strong>P：chunk size、实际 batch token、TP/DP-A/EP、prefill 调度和 TTFT 拐点；D：running requests、KV/state slot、graph bucket、投机深度、Attention backend、通信及 TPOT。吞吐饱和与显存容量上限不等同，TTFT 翻倍只是观察到的拐点而非通用判据。</p>
+
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · Kimi K3 的并发上限为何复杂？</strong></summary>
+<p><strong>参考回答：</strong>KDA 状态主要随活跃请求数增长，MLA KV 随请求数和历史长度增长，权重与 graph/workspace 先占预算。按多资源约束取最先耗尽的池；理论节省 KV 不代表更大模型或所有 batch 的吞吐更高。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/tco-kda-scaling-vs-model-size.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/tco-kda-scaling-vs-model-size.svg" width="100%" alt="复习示意图：tco-kda-scaling-vs-model-size" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>结果归因与成本</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>04 · 怎样公平比较 vLLM 与 SGLang？</strong></summary>
+<p><strong>参考回答：</strong>固定模型/精度/硬件/并行、请求序列、到达率、SLO、prefix reuse、graph、warmup 和测试长度；分别报告冷缓存与相同共享前缀负载。APC/Radix 未对齐时不能把差异归因于 kernel。</p>
+
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>05 · 单算子快了，为什么服务 TPS 可能没变？</strong></summary>
+<p><strong>参考回答：</strong>先用 nsys 找关键路径，再做隔离 A/B。若该算子只占基线时间 f，局部加速 s，串行理想上限为 1/(1−f+f/s)；重叠部分和调度变化还需单独验证。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/tco-amdahl-kernel-e2e.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/tco-amdahl-kernel-e2e.svg" width="100%" alt="复习示意图：tco-amdahl-kernel-e2e" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>06 · 吞吐和 TCO 怎样对应？</strong></summary>
+<p><strong>参考回答：</strong>成本分子包含实际部署资源、冗余、网络等约定成本，分母使用满足 SLO 的有效 token 或请求；区分输入、输出、总 TPS 与 per-GPU/集群口径。不能用无限延迟下的峰值代替线上 Goodput。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/tco-unit-cost-equation.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/tco-unit-cost-equation.svg" width="100%" alt="复习示意图：tco-unit-cost-equation" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+</div>
+</details>
+</div>
+</details>
+<!-- infra-review-end -->
+
+
 拿到一份推理压测报告，我们通常先看吞吐：每秒生成多少 Token，开了多少并发，换一张卡又快了多少。调优时也类似，Nsight 里一个 Kernel 少了几微秒，直觉上就觉得系统应该更快。
 
 可当问题从“这个配置跑得怎么样”变成“要为一项业务部署多少资源”时，仅靠这些数字就不够了。**同样一台机器，长输入和短输入的吞吐不是一回事；同样的吞吐，延迟不达标就不能拿来承接业务；即使服务能力相同，设备与运营成本不同，最终每百万 Token 的成本也不同。**
