@@ -7,6 +7,47 @@ summary: "从 Copy Engine、TMA、MTE 与 NUMA 讲起，对比 GPU、NPU、ARM C
 tags: [GPU, NPU, CPU, H200, B300, Ascend, Kunpeng, MegaMoE, Inference-Systems]
 ---
 
+<!-- infra-review-start -->
+<details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 5 个问题（点击展开）</summary>
+<div style="padding-top:8px">
+<p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>昨天面试 · 硬件与算子</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · Hopper 与 Blackwell 的推理差异怎么解释？</strong></summary>
+<p><strong>参考回答：</strong>看 HBM、计算精度、Tensor Core、block scale、互联、backend 路径与调度；固定 workload 对照实际 kernel。Hopper 支持 FP8，但不等于支持所有 Blackwell 专用执行路径。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/hardware-gpu-npu-cpu-overview.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/hardware-gpu-npu-cpu-overview.svg" width="100%" alt="复习示意图：hardware-gpu-npu-cpu-overview" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · Copy Engine、TMA、MTE 分别做什么？</strong></summary>
+<p><strong>参考回答：</strong>Copy Engine 管设备层级 DMA 等数据移动；TMA 是 GPU CTA/cluster 相关的异步 tile 搬运机制；MTE 是 Ascend 存储层级之间的数据搬运机制。它们服务不同粒度和执行模型，不能按名字直接等价。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/hardware-copy-engine-mte-numa.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/hardware-copy-engine-mte-numa.svg" width="100%" alt="复习示意图：hardware-copy-engine-mte-numa" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · 双缓冲与 Warp Specialization 为什么能加速？</strong></summary>
+<p><strong>参考回答：</strong>通过两组 buffer 或独立 warp/warp group 让下一 tile 搬运与当前计算重叠，仍需正确的 barrier、资源容量和生命周期；增加 buffer 可能压低 occupancy。</p>
+
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>04 · MegaMoE 为什么不是普通多 CUDA Stream？</strong></summary>
+<p><strong>参考回答：</strong>它让 dispatch、专家计算和 combine 在更细粒度的数据就绪边界协同推进，以融合执行组织隐藏通信，而非简单并发 launch；瓶颈可能仍是链路或 slow rank。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/hardware-megamoe-overlap.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/hardware-megamoe-overlap.svg" width="100%" alt="复习示意图：hardware-megamoe-overlap" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>性能归因</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>05 · 如何从 GPU/NPU/CPU profile 判断优化方向？</strong></summary>
+<p><strong>参考回答：</strong>GPU 先 nsys 定位关键路径，再 ncu 看带宽、occupancy、MMA；NPU 看 profiler、MTE/UB/pipe，CPU 看 perf、cache、NUMA。受控组件 A/B 后再验证 serving SLO。</p>
+
+</details>
+</div>
+</details>
+</div>
+</details>
+<!-- infra-review-end -->
+
+
 之前学习 CUDA Stream 时，我经常想：**Copy Engine 负责复制，昇腾 910B 的 MTE 也负责搬运，那它们是不是同一个硬件概念？** 再继续看 NVIDIA 的 TMA、Warp Specialization，昇腾的 Double Buffer，以及 SGLang 里的 MegaMoE，就更容易把不同层级的技术混在一起。
 
 这些年我接触过 H200/B300 上的分布式推理和 Kernel Profiling，昇腾上的算子融合，以及鲲鹏 920 上的 HPCG、FFTW 和 NUMA 优化。回过头来看，它们其实都绕不开三个问题：**数据在哪里、怎样搬到计算单元、能不能让搬运与计算重叠。**
