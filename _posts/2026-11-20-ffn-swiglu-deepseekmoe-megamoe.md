@@ -7,6 +7,52 @@ summary: "从 Dense FFN、细粒度 MoE 与 LatentMoE，走到 DeepEP、MLSys 20
 tags: [MoE, DeepSeekMoE, LatentMoE, DeepEP, EPLB, MegaMoE, MoE-Serving-Tax, MLSys-2026, FFN, SGLang, Inference-Systems]
 ---
 
+<!-- infra-review-start -->
+<details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 6 个问题（点击展开）</summary>
+<div style="padding-top:8px">
+<p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>显存与模型结构</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · MoE 激活专家更少，CPU 内存和 GPU 显存会变吗？</strong></summary>
+<p><strong>参考回答：</strong>先问内存指 CPU DRAM 还是 GPU HBM。固定专家总数、EP/TP、驻留方式，改变 Router Top-K 不会直接减少常驻权重或 KV Cache；GPU 上逻辑 Activation、专家计算及 dispatch/combine 数据通常减少，实际峰值取决于融合、预分配、Padding 和负载。常规全 GPU 驻留场景 CPU DRAM 通常没有直接变化；offload 例外。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/moe-activation-memory-lifecycle.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/moe-activation-memory-lifecycle.svg" width="100%" alt="复习示意图：moe-activation-memory-lifecycle" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · Activated Parameters、Activation 和 Hidden State 分别是什么？</strong></summary>
+<p><strong>参考回答：</strong>前者是当前参与计算的权重集合，不是中间张量。输入/输出 Hidden State 为 [T,H]；Top-K 路由后逻辑专家输入 [TK,H]、每个完整 SwiGLU 中间张量 [TK,F]，每轮专家 GEMM 约 6TKHF FLOPs。T=4096、H=4096、F=2048、BF16，Top8→2 的逻辑 dispatch 256→64 MiB，最终 Hidden State 仍为 32 MiB。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/moe-activation-memory-lifecycle.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/moe-activation-memory-lifecycle.svg" width="100%" alt="复习示意图：moe-activation-memory-lifecycle" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · EP 和 TP 怎么共同影响专家权重？</strong></summary>
+<p><strong>参考回答：</strong>设 E 个专家、每专家 P 个参数，均匀放置且无副本时单 Rank 专家权重近似 EP 域内 E×P/(EP×expert-TP)；但固定 GPU world 内 EP 与 expert-TP 的大小受到分组约束，并非任意相乘。改变 Top-K 与改变 EP/TP 是不同操作。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/ffn-moe-execution-layers.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/ffn-moe-execution-layers.svg" width="100%" alt="复习示意图：ffn-moe-execution-layers" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>04 · SwiGLU 为什么是 8/3 而不是 4d？</strong></summary>
+<p><strong>参考回答：</strong>传统两层 FFN 以 4d 为中间宽度时参数约 8d²；SwiGLU 有 gate/up/down 三个矩阵，令 3dr=8d² 得 r=8d/3。实际模型可能进一步对齐 tile 或选择不同宽度；MoE 中 Shared Expert 另计。</p>
+
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>性能与负载均衡</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>05 · 为什么 EPLB 更均匀也不一定提高吞吐？</strong></summary>
+<p><strong>参考回答：</strong>Router 逻辑分布→物理 placement/replica→rank 负载→padding、GEMM 与通信→关键路径。重排权重有代价，副本占 HBM，CV 降低也未必缩短慢 Rank。本文 V4.1-Flash 64K/C32 的模拟均衡约 +1.01%，不是严格上界或可部署等价策略。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/moe-v41-real-eplb-ceiling.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/moe-v41-real-eplb-ceiling.svg" width="100%" alt="复习示意图：moe-v41-real-eplb-ceiling" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>06 · MegaMoE 优化了什么？</strong></summary>
+<p><strong>参考回答：</strong>融合 EP dispatch、专家 GEMM、SwiGLU、combine 的执行组织，以数据块就绪为粒度做通信计算重叠；通信并未消失。不能把局部 kernel 加速直接乘到服务 TPS。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/ffn-moe-token-routing.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/ffn-moe-token-routing.svg" width="100%" alt="复习示意图：ffn-moe-token-routing" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+</div>
+</details>
+</div>
+</details>
+<!-- infra-review-end -->
+
+
 从前面的 [Attention / MLA / KDA](/blog/2026/11/19/attention-from-gqa-to-kimi-k31/) 继续往下看，Transformer Block 的另一半是 **FFN**。学习 CS336 时，只要理解 SwiGLU 的 Gate、Up、Down 三个 Linear，就可以写出 Dense FFN；但到了 DeepSeek、Kimi 这类万亿级 MoE，为什么还要把 FFN 切成细粒度 Expert、设置 Shared Expert、把 Routed 路径压到 Latent Space，然后让不同 GPU 之间做 EP Dispatch？
 
 更重要的是，模型侧的路由负载均衡与推理 Runtime 的 EPLB 经常被混为一谈。我在 DeepSeek-V4-Pro、V4.1-Flash 上做过 EPLB / MegaMoE 受控对照，一开始看到专家负载不均，直觉就是「把 Expert 放得更均匀就会更快」。实测却多出一道必须解释的因果链：**Logical Expert 的 Token 计数 → Physical Rank 的负载 → Grouped GEMM 的有效工作量与通信 → 真正的关键路径 → 端到端 TPS。**
