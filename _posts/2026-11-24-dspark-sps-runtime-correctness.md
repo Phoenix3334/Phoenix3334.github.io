@@ -15,6 +15,8 @@ tags: [SGLang, DSpark, CUDA, CUDA-Graph, Runtime-Correctness]
 
 *图 1 · 从模型策略、调度决策到 Kernel 执行契约。*
 
+如果想先建立 N-gram、MTP、EAGLE、DFlash、DSpark、ReaDy 的完整算法与训练体系，建议配合阅读 [投机解码全景：从 N-gram、MTP、EAGLE 到 DFlash、DSpark 与 ReaDy](/blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/)。本文继续聚焦 SPS、Ragged Verify 和 GPU 正确性。
+
 ## 1. 投机解码：为什么一次 Forward 可以生成多个 Token？
 
 普通 AR Decode 每轮读取模型权重、访问历史 KV，再生成一个新 Token。低 batch 时，大模型往往受显存带宽而非算力限制；如果一次 Target Forward 能同时处理多个候选位置，就有机会摊薄权重读取和固定开销。NVIDIA 的 [TensorRT-LLM 投机解码技术博客](https://developer.nvidia.com/blog/?p=92847) 从这一思路出发介绍了 Draft 与 Target 的分工。
