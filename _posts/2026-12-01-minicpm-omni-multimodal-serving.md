@@ -7,6 +7,47 @@ summary: "以输入表示、核心计算、输出重建为主线，串起 ViT、
 tags: [Multimodal, Transformer, ViT, DiT, EPD, MiniCPM-o, Inference]
 ---
 
+<!-- infra-review-start -->
+<details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 5 个问题（点击展开）</summary>
+<div style="padding-top:8px">
+<p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>多模态架构与 Runtime</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · MiniCPM-o 全双工与普通 VLM 有什么区别？</strong></summary>
+<p><strong>参考回答：</strong>除了视觉/音频编码和 LLM Thinker，还要管理 Talker、语音生成、流式 chunk 与交互状态；不能把文本输出吞吐当整个端到端实时指标。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/minicpm-omni-runtime.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/minicpm-omni-runtime.svg" width="100%" alt="复习示意图：minicpm-omni-runtime" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · EPD 分离的 E、P、D 分别做什么？</strong></summary>
+<p><strong>参考回答：</strong>E 执行模态 Encoder，输出 embedding 等中间表示；P 处理输入 token/embedding 并建立 LLM 历史状态；D 逐步生成。E→P 传 embedding，P→D 传 KV/Hybrid state；资源池组合以负载和通信成本决定。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/multimodal-io-contract.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/multimodal-io-contract.svg" width="100%" alt="复习示意图：multimodal-io-contract" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>昨天面试 · DSpark 实践</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · 你如何训练 MiniCPM-o 4.5 的 Draft？</strong></summary>
+<p><strong>参考回答：</strong>冻结 Qwen3-8B LLM backbone，提取 5 层 target hidden，离线 teacher feature cache 约 98.21 GiB，B300 DP8 适配 DSpark，Stage11 从 Stage10 warmstart。离线接受长度由 3.4923 提到 3.8620；不代表所有设备 E2E 都能加速。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/speculative-minicpm-training-serving.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-minicpm-training-serving.svg" width="100%" alt="复习示意图：speculative-minicpm-training-serving" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>04 · 为什么独立文本加速却没有在实时全双工保留 DSpark？</strong></summary>
+<p><strong>参考回答：</strong>DSpark 主要影响 Thinker AR；全双工还有 Encoder、Talker 等路径，短 chunk 的 draft/verify 成本难摊销。实测实时输出碎片化，core RTF 3.979→4.460，未晋升；token/hidden/语音同步可能相关但未证实。最终 0.4829 RTF 不是 DSpark 收益。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/minicpm-duplex-scheduler.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/minicpm-duplex-scheduler.svg" width="100%" alt="复习示意图：minicpm-duplex-scheduler" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>05 · N-gram 能替代神经 Draft 吗？</strong></summary>
+<p><strong>参考回答：</strong>N-gram 从已有序列检索候选，不需额外模型训练或 forward；适合重复序列，但仍要 target 验证及状态提交，不能保证解决 TTS 同步。最终具体启动配置须核实。</p>
+
+</details>
+</div>
+</details>
+</div>
+</details>
+<!-- infra-review-end -->
+
+
 多模态模型究竟在 LLM 的基础上增加了什么？为什么视觉理解需要 ViT，而图像生成往往使用 DiT？语音输入和语音输出为什么需要不同的模型？SGLang 与 vLLM 为什么从 PD 走向 EPD，又进一步发展出 Omni Runtime？
 
 在 ThermoPulse 医疗 AI 原型中，我使用过 YOLO、ResNet 和 Transformer 处理视觉信息，再将结构化结果交给语言模型。在后续 MiniCPM-o 4.5 跨平台项目中，我接触到了连续的视觉、音频与语音生成链路；而百度的 SGLang 推理工作让我更加关注这些组件进入 Runtime 后的调度和执行成本。
