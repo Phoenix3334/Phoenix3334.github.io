@@ -10,6 +10,47 @@ tags: [AI-Infra, Heterogeneous-Computing, LLM-Inference, Runtime, TCO]
 permalink: /blog/2026/12/06/heterogeneous-inference-efficiency/
 ---
 
+<!-- infra-review-start -->
+<details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 5 个问题（点击展开）</summary>
+<div style="padding-top:8px">
+<p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>昨天面试 · 硬件与性能</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · Hopper 与 Blackwell 上为什么同模型可能差距很大？</strong></summary>
+<p><strong>参考回答：</strong>区分理论峰值、HBM 带宽/容量、低精度 MMA/scale 格式、Attention/GEMM backend、互联以及 runtime。Hopper 并非不支持 FP8；CUDA UE8M0 FP8 wo_a 特定路径与 Hopper FP32 scale 路径应独立核对。固定 workload 后用 profile 定位。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/heterogeneous-computing-architecture-map.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/heterogeneous-computing-architecture-map.svg" width="100%" alt="复习示意图：heterogeneous-computing-architecture-map" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · Roofline 如何判断 memory-bound 或 compute-bound？</strong></summary>
+<p><strong>参考回答：</strong>I=FLOPs/Bytes；硬件平衡点=P_peak/BW。低于平衡点理论受带宽约束，高于则可能受算力约束；实际还受 launch、访问模式、利用率、同步和通信。P/D 标签不能替代实测。</p>
+
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · FP8 的 scale 与融合精度有什么关系？</strong></summary>
+<p><strong>参考回答：</strong>常见 E4M3FN 以 amax/448 定标，实际编码、分组与舍入依 backend。#43786 必须保留原 BF16 舍入与 packed UE8M0；权重 FP8 不意味着 activation 或 KV 都是 FP8。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/dsv4-fp8-quant-rounding.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/dsv4-fp8-quant-rounding.svg" width="100%" alt="复习示意图：dsv4-fp8-quant-rounding" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>系统与协同设计</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>04 · 为什么异构 PD 或 AFD 不只是换硬件？</strong></summary>
+<p><strong>参考回答：</strong>P/D 资源池针对输入计算与输出生成，AFD 将 Attention 与 FFN 分开以匹配状态、权重与硬件。拆分需要计入状态/激活传输、调度、容量与网络关键路径，按 SLO Goodput 优化。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/heterogeneous-inference-efficiency-overview.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/heterogeneous-inference-efficiency-overview.svg" width="100%" alt="复习示意图：heterogeneous-inference-efficiency-overview" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>05 · 如何将推理优化反馈到硬件设计？</strong></summary>
+<p><strong>参考回答：</strong>先建立可校准性能模型，用真实 profile 识别 HBM/SRAM、计算单元、通信与状态容量瓶颈，再做 what-if 与敏感性分析，评估制造、功耗和成本约束。软件适配不自动等于软硬件协同设计。</p>
+
+</details>
+</div>
+</details>
+</div>
+</details>
+<!-- infra-review-end -->
+
+
 <div class="focus-lead">
   <p>AI 推理的核心问题正在从<strong>如何让一颗 GPU 跑得更快</strong>，扩展到<strong>如何让计算、存储和通信资源在给定 SLO 下协同产生更多有效 Token</strong>。异构计算是系统形态，Runtime 是组织资源的方法，算力效能是最终目标。</p>
 </div>
