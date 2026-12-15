@@ -438,6 +438,8 @@ Talker 在 MiniCPM-o 中同样采用自回归生成，只是预测的是语音�
 
 ### K-step 与 DSpark：两种不同的 AR 加速方向
 
+关于 N-gram、MTP、EAGLE、DFlash、DSpark 与 ReaDy 的 Draft 机制、无损验证、训练数据和 Runtime 状态契约，参见 [投机解码全景](/blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/)；其中也整理了 MiniCPM-o 的 B300 DP8 训练与 Ascend 独立/全双工部署对照。
+
 根据上游 [MiniCPM-o MRv2 profiles](https://docs.vllm.ai/projects/vllm-omni/en/latest/design/minicpm_o45_mrv2_performance/) 的 CUDA turn 配置，Talker 可以采用 K-step 连续执行；也可以配置独立 Talker DSpark Draft。前者将连续 codec frame 的计算推进放在更紧凑的执行路径上，后者用候选和验证减少目标模型的生成开销。它们不是同一种算法，即使运行时复用某些基础设施。
 
 ~~~text
