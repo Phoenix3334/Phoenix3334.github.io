@@ -7,6 +7,42 @@ summary: "从半自回归、置信度与硬件感知调度出发，解释 Ragged
 tags: [SGLang, DSpark, CUDA, CUDA-Graph, Runtime-Correctness]
 ---
 
+<!-- infra-review-start -->
+<details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 4 个问题（点击展开）</summary>
+<div style="padding-top:8px">
+<p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>SPS 与自适应验证</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · DSpark 的半自回归和 SPS 分别做什么？</strong></summary>
+<p><strong>参考回答：</strong>并行 backbone 生成基础预测，轻量 Markov head 用前一采样 token 修正后续预测。Confidence 估计条件接受概率，SPS 根据真实设备验证规模估计 step rate；选择期望提交量与 step rate 的组合，而不是固定最大 K。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/speculative-draft-taxonomy.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-draft-taxonomy.svg" width="100%" alt="复习示意图：speculative-draft-taxonomy" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · Ragged Verify 为什么可能暴露 Kernel Bug？</strong></summary>
+<p><strong>参考回答：</strong>不同请求验证长度不同，使 planner、slot、row count 与 graph metadata 进入更广的输入形态。不规则性是触发条件，不代表算法本身错误；要区分调度预算、graph 初始化和 kernel 内同步。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/dspark-runtime-correctness.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/dspark-runtime-correctness.svg" width="100%" alt="复习示意图：dspark-runtime-correctness" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>昨天面试 · 正确性与证据</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · 共享内存竞态如何定位？你实际贡献了什么？</strong></summary>
+<p><strong>参考回答：</strong>通过 B300 复现、对照输入、最小化 planner、检查共享内存初始化及同步，隔离真实 ragged 场景下的竞态。原方案在对应 session 13,111/30,000 个越界 plan，两种修正对照 0/30,000；我报告、复现、验证及 review，最终补丁由 PR #32467 作者实现。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/dspark-runtime-correctness.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/dspark-runtime-correctness.svg" width="100%" alt="复习示意图：dspark-runtime-correctness" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>04 · 为什么只看 CUDA Graph replay 无 fault 还不够？</strong></summary>
+<p><strong>参考回答：</strong>必须确认 replay 真的覆盖触发缺陷的 ragged 输入、shape、分布式拓扑及状态；uniform 长度的长时间成功不能替代触发条件回归。测试结果只支持对应版本和 workload，不自动证明所有平台已修复。</p>
+
+</details>
+</div>
+</details>
+</div>
+</details>
+<!-- infra-review-end -->
+
+
 投机解码的目标是让一次昂贵的 Target Forward 产出更多 Token。但我在 B300 上测试 DeepSeek-V4-Pro-DSpark 时遇到的故障，并不是 Draft 猜错了，也不是接受概率计算错误，而是 compact target verification 在 CUDA Graph 的捕获与回放中可能触发非法显存访问（IMA）。
 
 这篇文章想从 DSpark 的算法设计一直追到 GPU Kernel。**SPS 使验证长度动态化，Compact 将这种不规则性传给底层算子，而 CUDA Graph 与异步执行让原本隐藏的正确性缺陷更容易暴露。** 但触发场景不能直接当作根因：后来我在没有 SPS、没有客户端流量的启动捕获中也复现了故障。
