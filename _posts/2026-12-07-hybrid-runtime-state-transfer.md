@@ -10,6 +10,47 @@ tags: [Attention, Kimi-K3, KDA, MLA, PD-Disaggregation, SGLang, vLLM-Ascend, Run
 permalink: /blog/2026/12/07/hybrid-runtime-state-transfer/
 ---
 
+<!-- infra-review-start -->
+<details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 5 个问题（点击展开）</summary>
+<div style="padding-top:8px">
+<p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>昨天面试 · State 与容量</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · KV Cache 和 Recurrent State 有什么区别？</strong></summary>
+<p><strong>参考回答：</strong>Full/MLA KV 按 token 或 block 保存历史，SWA 只保留有效窗口，KDA/Mamba 以请求和 head/state component 为逻辑单位原地更新。混合模型的资源容量由不同池和请求槽位共同约束。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/hybrid-state-capacity-admission.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/hybrid-state-capacity-admission.svg" width="100%" alt="复习示意图：hybrid-state-capacity-admission" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · P/D 并行拓扑不对称，混合状态如何迁移？</strong></summary>
+<p><strong>参考回答：</strong>先定义组件逻辑坐标和模型/布局契约，按目标所有权做重新分片；预分配、规划传输、校验版本、完成可见性后才提交 Decode Ready。不能直接按 rank 或物理 block id 复制。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/hybrid-runtime-state-transfer.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/hybrid-runtime-state-transfer.svg" width="100%" alt="复习示意图：hybrid-runtime-state-transfer" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · Chunked Prefill 与 Speculation 的可变状态如何处理？</strong></summary>
+<p><strong>参考回答：</strong>已完成的不可变 KV 可提前迁移；SWA ring 和 recurrent state 必须在一致边界快照或版本化。verify 拒绝时只截断 KV 不够，递推状态需 checkpoint/replay；失败时确保远程写入 drain 后才回收 buffer。</p>
+
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>04 · 如何验证非对称 P/D 迁移？</strong></summary>
+<p><strong>参考回答：</strong>固定模型、精度和确定性条件，用 colocated 参考对比；覆盖页边界、窗口回绕、多 chunk、非对称拓扑、失败重试，比较 logits/组件状态及端到端 TTFT、吞吐。网络成功不等于模型状态正确。</p>
+
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>分布式执行</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>05 · DCP 与 DP Attention 的区别？</strong></summary>
+<p><strong>参考回答：</strong>DCP 切同一请求 Context，局部 attention 后按 LSE 加权归并；DP Attention 切请求，每 rank 管自己的状态。DCP 的逻辑页与物理布局可能需要 relayout，不能直接把 rank 编号作为跨机器所有权。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/hybrid-runtime-state-transfer.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/hybrid-runtime-state-transfer.svg" width="100%" alt="复习示意图：hybrid-runtime-state-transfer" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+</div>
+</details>
+</div>
+</details>
+<!-- infra-review-end -->
+
+
 <div class="focus-lead"><p>当一个模型同时包含 Full Attention、Sliding Window 与 Linear Attention，P/D 分离就不再是简单的 KV block copy。<strong>传输必须保持模型状态的逻辑语义、分片所有权、生命周期和提交边界。</strong> 网络返回成功并不等于 Decode 已经获得合法状态。</p></div>
 
 <nav class="focus-jumps" aria-label="快速跳转"><a href="#model">K3 与混合状态</a><a href="#coordinates">四类寻址</a><a href="#ownership">非对称并行</a><a href="#protocol">迁移协议</a><a href="#chunk">快照一致性</a><a href="#performance">性能与容量</a><a href="#verification">验证</a><a href="#sglang">SGLang 上游</a><a href="#interview">面试自测</a></nav>
