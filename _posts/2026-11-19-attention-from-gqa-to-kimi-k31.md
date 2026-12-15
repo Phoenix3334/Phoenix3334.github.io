@@ -976,6 +976,69 @@ T 是当前 Rank 实际处理的 Token 行数，H_local 是本地 Query Head 数
 </figure>
 
 
+#### 9.7.1.1 wo_a / wo_b 到底是什么？从传统 W_O 到 Grouped Low-rank Output Projection
+
+普通 Transformer 的多头 Attention 产生多个 Head 的输出，拼接后使用输出权重 W_O 恢复到模型的 hidden_size，以便与残差流相加。DeepSeek-V4 的 Attention 输出非常宽（V4-Pro 为 128×512=65536），直接做 Dense Output Projection 成本较高。因此模型原生采用两阶段分组低秩输出投影（Grouped Low-rank Output Projection）。
+
+以 [DeepSeek-V4-Pro 官方 config.json](https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/blob/main/config.json) 的全局配置为例：num_attention_heads=128、head_dim=512、o_groups=16、o_lora_rank=1024、hidden_size=7168、qk_rope_head_dim=64。注意 o_groups 是输出投影的 Head 分组，不是 GQA 的 KV 共享组，也不是 FP8 quant group，更不是 MoE expert group。
+
+<figure class="technical-figure">
+  <a href="/assets/posts/dsv4-grouped-output-projection.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/dsv4-grouped-output-projection.svg" width="100%" alt="DeepSeek-V4-Pro 的 128 个 Head 划分 16 组，wo_a 组内降维与 wo_b 恢复 hidden size，以及 PR 的输入融合位置" loading="lazy" decoding="async"></a>
+  <figcaption>图 · Grouped Output Projection：从 65536 维 Attention output，经分组降维后回到 7168 维 · <a href="/assets/posts/dsv4-grouped-output-projection.svg" target="_blank" rel="noopener noreferrer">查看高清 SVG ↗</a></figcaption>
+</figure>
+
+| 操作 | 全局逻辑 Tensor Shape（忽略 TP 等切分） |
+| --- | --- |
+| Core Attention output | [T, 128, 512] |
+| Inverse RoPE | [T, 128, 512]，仅最后 64 维旋转 |
+| Group reshape | [T, 16, 4096] |
+| FP8 activation quant（对应 PR 路径） | [T, 16, 4096] + packed scales |
+| wo_a group-wise projection | [T, 16, 1024] |
+| Flatten | [T, 16384] |
+| wo_b dense projection | [T, 7168] |
+
+令 X_g 为第 g 组的输入，W_A,g 是该组独立的投影矩阵。用常见 PyTorch [out_features, in_features] 权重存储约定，可写为：
+
+~~~text
+X        : [T, 16, 4096]
+W_A      : [16, 1024, 4096]
+Z[t,g,r] = sum_d X[t,g,d] * W_A[g,r,d]
+Z        : [T, 16, 1024]
+
+W_B      : [7168, 16384]
+Y        = reshape(Z, [T, 16384]) @ W_B.T
+Y        : [T, 7168]
+
+# 数学参考（不代表量化 DeepGEMM 的底层实现）
+z = torch.einsum("tgd,grd->tgr", x, w_a)
+y = z.flatten(1) @ w_b.T
+~~~
+
+wo_a 只在每个组内部混合 8 个 Head 的信息，各组使用不同的权重矩阵；wo_b 再跨组融合并恢复 hidden_size。相当于用 block-diagonal 的第一阶段和稠密第二阶段表达原本的宽输出投影。这不是在旧模型上额外训练的 LoRA adapter，而是原生训练的结构化低秩投影。也不能认为对任意 Dense W_O 都可以无损替换成这种分解；结构限制了可表达的线性映射。
+
+**参数量与理论 FLOPs：**
+
+设 N_h 为 Head 数，d 为 Head Dim，G 为分组数，r 为每组低秩维度，H 为 hidden_size，组宽 D=N_h×d/G。
+
+~~~text
+Dense W_O parameters = N_h × d × H
+Grouped parameters   = G × D × r + G × r × H
+FLOPs/token          ≈ 2 × parameters  （以一次乘加计 2 FLOPs）
+~~~
+
+| 每层输出投影（不含 bias / 量化元数据） | 参数量 | 理论 FLOPs/token |
+| --- | ---: | ---: |
+| 反事实 Dense W_O：65536 × 7168 | 469,762,048 | 939,524,096 |
+| wo_a：16 × 4096 × 1024 | 67,108,864 | 134,217,728 |
+| wo_b：16384 × 7168 | 117,440,512 | 234,881,024 |
+| wo_a + wo_b | 184,549,376 | 369,098,752 |
+
+在上述维度下，分组低秩设计相对于假设的 Dense W_O 减少约 **60.7% 的投影参数及理论乘加计算**。这是架构层的对照推导，不是 #43786 的实测收益，也没有计入 inverse RoPE、FP8 quantization、两个 GEMM 之间的中间张量、通信、内存布局和 Kernel 效率。
+
+**为什么这里适合 Grouped GEMM？** 所有组都有相同的 T、K=4096、N=1024 逻辑尺寸，各组权重不同，可用支持分组/批量矩阵乘的实现高效执行，而不是在 Python 中为 16 组逐个发起 GEMM。TP 场景下若按完整 Head Group 分片，各 Rank 可在本地执行所属 wo_a，然后由 wo_b 的分片与相应归约恢复输出；DP Attention 场景下则需按实际 Attention 并行布局区分复制与切分，不能用全局 TP 参数直接推断本地维度。
+
+最后回到 [SGLang #43786](https://github.com/sgl-project/sglang/pull/43786)：fp8_wo_a_group_major_quant 中的 group-major 表示服务于下游分组 GEMM 的布局契约；每组 4096 元素又被划分成 32 个 128 元素量化组。FP8 code 和 scale 都必须按照 DeepGEMM 所需布局传入。该 PR 优化的是 wo_a **输入准备**，没有修改 wo_a/wo_b 的模型参数或 GEMM 数学定义，也没有重新设计低秩结构。组内降维的理论 60.7% 与融合的历史 Prefill +1.61% 是两个不同层级的数字。
+
 #### 9.7.2 为什么 FP8 Quant 不能只说成一个 cast？
 
 在本 PR 的 CUDA UE8M0 路径中，Activation 输入为 BF16，每 128 个元素构成一个量化组。E4M3 的最大有限正值为 448；对每组先做 absmax reduction（该实现 absmax 下限为 1e-10），根据实际 UE8M0 编码规则生成 scale，再将输入乘以逆 scale，转换为 FP8 E4M3。
@@ -1052,7 +1115,8 @@ PR 的 CUDA 实现复用了 `SGLANG_OPT_FP8_WO_A_FUSED_INVROPE`，默认关闭�
 
 <details class="hybrid-question" open><summary><strong>01 · 介绍你做的 Inverse RoPE + FP8 Fusion PR。</strong></summary>
 <p><strong>主回答：</strong>我做的是 SGLang #43786，优化 DeepSeek-V4 Attention output 到 wo_a FP8 DeepGEMM 的前处理。V4 的 Shared KV 同时作为 Key 和 Value，512 维中最后 64 维带 RoPE，因此 Attention 输出需要按当前 Query 的位置做逆旋转，把绝对位置旋转变成相对旋转。下游 wo_a 需要 FP8 Activation，所以我把 inverse RoPE 融进 group-wise FP8 quantization，消除中间 BF16 尾部数据的全局内存往返和一次 kernel launch。融合时保留 BF16 rounding boundary、UE8M0 packed scale 与原有 PDL/Graph 契约。历史 B300 60k Prefill 对照 Input TPS 提升约 1.61%，最终上游 B200 kernel CI 7/7 通过；这两组证据属于不同版本。</p>
-<p><strong>追问：</strong>是否融合了 FlashMLA 或 GEMM？没有，主 Attention 和 wo_a GEMM 仍是独立计算，PR 只融合它们之间的前处理。</p></details>
+<p><strong>追问：</strong>是否融合了 FlashMLA 或 GEMM？没有，主 Attention 和 wo_a GEMM 仍是独立计算，PR 只融合它们之间的前处理。</p>
+<p><strong>追问：wo_a / wo_b 的 Shape？</strong> wo_a 是原生分组低秩输出投影的第一阶段。V4-Pro 全局 128 个 512 维 Head 分成 16 组，每组 4096→1024，拼接为 16384 维后由 wo_b 投影到 7168。wo_a 是分组 GEMM，wo_b 融合组间信息。相对假设的 Dense W_O，这一结构的参数量与理论投影 FLOPs 约减少 60.7%；这是模型架构收益，不是我做的 inverse RoPE + FP8 fusion 的收益。我的 PR 仅减少 wo_a 前处理中的中间全局读写与一次 launch。实际单卡 Shape 以 Attention 并行布局为准。</p></details>
 
 <details class="hybrid-question"><summary><strong>02 · 为什么必须做 Inverse RoPE？普通 RoPE 和它有什么关系？</strong></summary>
 <p><strong>主回答：</strong>普通 Q/K RoPE 通过两侧旋转的内积表达相对位置，V 通常保持不旋转。DeepSeek-V4 共享 K=V，位置旋转也进入 Value 的加权和，因此在输出尾部乘 R(−m)，将各历史位置的 R(n) 转为 R(n−m)，再执行输出投影。它不是完全消除位置信息，也不是普通 Transformer 都有的操作。</p>
@@ -1134,3 +1198,5 @@ PR 的 CUDA 实现复用了 `SGLANG_OPT_FP8_WO_A_FUSED_INVROPE`，默认关闭�
 - [vLLM grouped wo_a API](https://docs.vllm.ai/en/latest/api/vllm/models/deepseek_v4/common/grouped_wo_a/)
 - [vLLM 小课堂：DeepSeek V4 Internals（C4A Decode 与融合）](https://princepride.github.io/live-streaming-tools/vllm_deepseek_v4_internals/final/blog/)
 - [本人 SGLang PR #43786：Inverse RoPE + FP8 wo_a Quantization](https://github.com/sgl-project/sglang/pull/43786)
+
+- [DeepSeek-V4-Pro 官方模型配置：o_groups、o_lora_rank、head_dim](https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/blob/main/config.json)
