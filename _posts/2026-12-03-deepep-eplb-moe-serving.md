@@ -12,7 +12,7 @@ permalink: /blog/2026/12/03/deepep-eplb-moe-serving/
 
 <!-- infra-review-start -->
 <details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
-<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 5 个问题（点击展开）</summary>
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 9 个问题（点击展开）</summary>
 <div style="padding-top:8px">
 <p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>专家并行与通信</strong></summary>
@@ -43,6 +43,22 @@ permalink: /blog/2026/12/03/deepep-eplb-moe-serving/
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>05 · DeepEP、EPLB、MegaMoE 各优化哪一层？</strong></summary>
 <p><strong>参考回答：</strong>DeepEP 优化专家通信，EPLB 优化逻辑专家到物理实例的布局，MegaMoE 优化 dispatch、GEMM、activation、combine 的协同执行。按关键路径与实际 SLO 选择，而不是全部开启。</p>
 <figure style="margin:12px 0"><a href="/assets/posts/moe-megamoe-fusion.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/moe-megamoe-fusion.svg" width="100%" alt="复习示意图：moe-megamoe-fusion" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>Profiling 与实验设计</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>06 · Nsys 和 NCU 怎么配合？</strong></summary>
+<p><strong>参考回答：</strong>先在真实负载下用 Nsys 看 CPU 调度、GPU 时间线、通信重叠和各 Rank 的表现，再结合 Kernel 调用次数、累计耗时及代表性配置筛选热点。针对值得优化的 Kernel，用 NCU 观察资源使用、计算和访存等指标。最后回到服务压测验证收益。Kernel 时间之和可能包含跨 Stream 重叠，不能直接当作端到端关键路径时间。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>07 · 为什么要做 Microbenchmark？</strong></summary>
+<p><strong>参考回答：</strong>独立测试让我们固定 Shape、Dtype、布局和路由分布，隔离变量，方便重复实验和参数扫描。可以复用 DeepGEMM 的多卡测试，或针对真实调用构造测试。Nsys 通常不能恢复完整 Tensor 输入，需要结合运行日志、源码和配置打印。独立测试仍执行真实 Kernel，但缓存、竞争和路由可能与服务不同，因此需要回到真实负载复验。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>08 · V4.1 的 EPLB 实验如何说明性能归因？</strong></summary>
+<p><strong>参考回答：</strong>在 V4.1-Flash 真实 64K、C32 工作负载下，以同一基线比较，模拟均衡路由约 +1.01%，离线 frozen r0 约 +0.95%，离线布局加 dynamic dispatch 与 r32 约 +1.02%，在线 EPLB 约 -3.77%。模拟均衡是参考对照，不能直接作为可部署策略。这个实验说明应分别衡量布局收益、路由分布和在线重排成本，具体结论限于当时的负载和配置。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>09 · 如何从单算子收益走到服务验证？</strong></summary>
+<p><strong>参考回答：</strong>在 Kimi DCP Pack 优化中，先用独立测试对照参考实现，覆盖不同数据类型和形状，再用真实服务的 Nsys 稳态窗口比较。该次实测中单层 Pack 约从 15.0 μs 降到 6.9 μs，按 24 层累计约从 0.361 ms 降到 0.164 ms。这是 Pack 耗时的改善，端到端吞吐和延迟仍应独立测量。</p>
 </details>
 </div>
 </details>
