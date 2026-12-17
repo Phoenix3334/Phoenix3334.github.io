@@ -3,7 +3,7 @@ layout: post
 title: "从 DSpark 的 SPS 调度到 CUDA Kernel 竞态：一次 Runtime Correctness 排障"
 date: 2026-11-24 12:00:00 +0800
 lang: zh-CN
-summary: "从半自回归、置信度与硬件感知调度出发，解释 Ragged Verification 如何暴露 c128 planner 的共享内存竞态，并复盘本人 Issue #31023、#33356 与 PR #32467 的 Review 和 B300 受控实验。"
+summary: "从半自回归、置信度与硬件感知调度出发，解释 Ragged Verification 如何暴露 c128 planner 的共享内存竞态，并复盘本人 Issue #31023、#33356 与 PR #32467 的 Review 和 GPU 受控实验。"
 tags: [SGLang, DSpark, CUDA, CUDA-Graph, Runtime-Correctness]
 ---
 
@@ -28,7 +28,7 @@ tags: [SGLang, DSpark, CUDA, CUDA-Graph, Runtime-Correctness]
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>昨天面试 · 正确性与证据</strong></summary>
 <div style="padding:8px 0 0">
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · 共享内存竞态如何定位？你实际贡献了什么？</strong></summary>
-<p><strong>参考回答：</strong>通过 B300 复现、对照输入、最小化 planner、检查共享内存初始化及同步，隔离真实 ragged 场景下的竞态。原方案在对应 session 13,111/30,000 个越界 plan，两种修正对照 0/30,000；我报告、复现、验证及 review，最终补丁由 PR #32467 作者实现。</p>
+<p><strong>参考回答：</strong>通过 GPU 复现、对照输入、最小化 planner、检查共享内存初始化及同步，隔离真实 ragged 场景下的竞态。原方案在对应 session 13,111/30,000 个越界 plan，两种修正对照 0/30,000；我报告、复现、验证及 review，最终补丁由 PR #32467 作者实现。</p>
 <figure style="margin:12px 0"><a href="/assets/posts/dspark-runtime-correctness.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/dspark-runtime-correctness.svg" width="100%" alt="复习示意图：dspark-runtime-correctness" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
 </details>
 
@@ -43,7 +43,7 @@ tags: [SGLang, DSpark, CUDA, CUDA-Graph, Runtime-Correctness]
 <!-- infra-review-end -->
 
 
-投机解码的目标是让一次昂贵的 Target Forward 产出更多 Token。但我在 B300 上测试 DeepSeek-V4-Pro-DSpark 时遇到的故障，并不是 Draft 猜错了，也不是接受概率计算错误，而是 compact target verification 在 CUDA Graph 的捕获与回放中可能触发非法显存访问（IMA）。
+投机解码的目标是让一次昂贵的 Target Forward 产出更多 Token。但我在 GPU 上测试 DeepSeek-V4-Pro-DSpark 时遇到的故障，并不是 Draft 猜错了，也不是接受概率计算错误，而是 compact target verification 在 CUDA Graph 的捕获与回放中可能触发非法显存访问（IMA）。
 
 这篇文章想从 DSpark 的算法设计一直追到 GPU Kernel。**SPS 使验证长度动态化，Compact 将这种不规则性传给底层算子，而 CUDA Graph 与异步执行让原本隐藏的正确性缺陷更容易暴露。** 但触发场景不能直接当作根因：后来我在没有 SPS、没有客户端流量的启动捕获中也复现了故障。
 
@@ -127,7 +127,7 @@ export SGLANG_SIMULATE_ACC_LEN=1.0
 python3 -m sglang.benchmark.dspark_sps_profiler all
 ~~~
 
-部署正常服务时，以 `--speculative-dspark-sps-table-path sps_table.json` 加载生成的表。这里是官方示例的核心参数，不是我的历史 B300 全量启动命令；具体 CLI 与 profiling 输出路径以对应版本为准。SPS 表也不能不经验证就跨模型、硬件、并行策略或 backend 复用。
+部署正常服务时，以 `--speculative-dspark-sps-table-path sps_table.json` 加载生成的表。这里是官方示例的核心参数，不是我的历史 GPU 全量启动命令；具体 CLI 与 profiling 输出路径以对应版本为准。SPS 表也不能不经验证就跨模型、硬件、并行策略或 backend 复用。
 
 从性能归因看，建议将 Static、Compact 无 SPS（全窗口）和 Compact 有 SPS 三组拆开；另设 Cap-Accept 对照，仅限制可接受窗口而不缩小实际验证计算，用于区分裁剪带来的收益和可能的接受长度损失。
 
@@ -202,7 +202,7 @@ Warp 0                         Warp 1
 
 ## 5. 我的 Review：从下游报错追到 Producer-level Oracle
 
-我在 B300/B30Z 上构造直接调用真实 GPU-input planner 的最小回归，不再只观察整个服务是否 crash，而是检查 plan 输出是否满足：
+我在 GPU 硬件上构造直接调用真实 GPU-input planner 的最小回归，不再只观察整个服务是否 crash，而是检查 plan 输出是否满足：
 
 ~~~python
 assert max(valid_ragged_id) < sum(extend_lens)
@@ -224,7 +224,7 @@ assert max(valid_ragged_id) < sum(extend_lens)
 
 ## 6. 隔离 CUDA Graph 同步问题，再做全模型回归
 
-单 Kernel 验证证明了 producer 问题，但还需要验证真实服务。针对 B300/TP8 启动，我比较了 planner 修复与另一个 capture-ordering 修复：
+单 Kernel 验证证明了 producer 问题，但还需要验证真实服务。针对 GPU/TP8 启动，我比较了 planner 修复与另一个 capture-ordering 修复：
 
 | #32467 planner | #33795 capture ordering | 成功启动 |
 | --- | --- | ---: |
@@ -233,7 +233,7 @@ assert max(valid_ragged_id) < sum(extend_lens)
 | ON | OFF | 3/3 |
 | ON | ON | 3/3 |
 
-planner 修复组每次完成全部 35 个捕获档位。此结果支持 #32467 是所测 B300 故障类别的关键修复，但不否定 #33795 在其他硬件上的独立价值。Breakable CUDA Graph 的类似初始化边界另见 #34286。
+planner 修复组每次完成全部 35 个捕获档位。此结果支持 #32467 是所测 GPU 故障类别的关键修复，但不否定 #33795 在其他硬件上的独立价值。Breakable CUDA Graph 的类似初始化边界另见 #34286。
 
 在仅启用 #32467 的后续回放验证中：
 

@@ -170,7 +170,7 @@ Prefill 读取输入序列并建立模型上下文；Decode 利用已建立的�
 | 公开方案 | 已披露设计 | 状态与限制 |
 | --- | --- | --- |
 | AWS Trainium3SR | Trainium3 与 SRAM 型专用芯片配合；Ergo 最高 2,200 output tok/s | 2026-12-01 发布，有限预览；不是跨模型吞吐对比 |
-| NVIDIA × Cerebras | GB300 NVL72 Prefill、CS-3 Decode，Dynamo 编排，KVPortal 经 RoCE RDMA 传输 KV | 2026-12-01 公布参考设计；Rubin/CS-4/CS-5 为路线图 |
+| NVIDIA × Cerebras | GPU NVL72 Prefill、CS-3 Decode，Dynamo 编排，KVPortal 经 RoCE RDMA 传输 KV | 2026-12-01 公布参考设计；Rubin/CS-4/CS-5 为路线图 |
 | Rubin × Groq 3 LPX | 支持 P/D、Attention–FFN 分离等配置 | 不同配置具有不同数据流，不能认为所有 Decode 都在 LPX 上 |
 
 来源：[AWS Trainium3SR 公告](https://www.aboutamazon.com/news/aws/aws-trainium3sr-ai-inference-chip)、[NVIDIA/Cerebras 公告](https://nvidianews.nvidia.com/news/cerebras-and-nvidia-collaborate-to-accelerate-agentic-inference)、[Groq LPX 技术说明](https://developer.nvidia.com/blog/how-nvidia-groq-3-lpx-unlocks-ultrafast-interactivity-at-long-context-on-nvidia-vera-rubin)。

@@ -28,7 +28,7 @@ tags: [Multimodal, Transformer, ViT, DiT, EPD, MiniCPM-o, Inference]
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>昨天面试 · DSpark 实践</strong></summary>
 <div style="padding:8px 0 0">
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · 你如何训练 MiniCPM-o 4.5 的 Draft？</strong></summary>
-<p><strong>参考回答：</strong>冻结 Qwen3-8B LLM backbone，提取 5 层 target hidden，离线 teacher feature cache 约 98.21 GiB，B300 DP8 适配 DSpark，Stage11 从 Stage10 warmstart。离线接受长度由 3.4923 提到 3.8620；不代表所有设备 E2E 都能加速。</p>
+<p><strong>参考回答：</strong>冻结 Qwen3-8B LLM backbone，提取 5 层 target hidden，离线 teacher feature cache 约 98.21 GiB，GPU DP8 适配 DSpark，Stage11 从 Stage10 warmstart。离线接受长度由 3.4923 提到 3.8620；不代表所有设备 E2E 都能加速。</p>
 <figure style="margin:12px 0"><a href="/assets/posts/speculative-minicpm-training-serving.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-minicpm-training-serving.svg" width="100%" alt="复习示意图：speculative-minicpm-training-serving" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
 </details>
 
@@ -479,7 +479,7 @@ Talker 在 MiniCPM-o 中同样采用自回归生成，只是预测的是语音�
 
 ### K-step 与 DSpark：两种不同的 AR 加速方向
 
-关于 N-gram、MTP、EAGLE、DFlash、DSpark 与 ReaDy 的 Draft 机制、无损验证、训练数据和 Runtime 状态契约，参见 [投机解码全景](/blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/)；其中也整理了 MiniCPM-o 的 B300 DP8 训练与 Ascend 独立/全双工部署对照。
+关于 N-gram、MTP、EAGLE、DFlash、DSpark 与 ReaDy 的 Draft 机制、无损验证、训练数据和 Runtime 状态契约，参见 [投机解码全景](/blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/)；其中也整理了 MiniCPM-o 的 GPU DP8 训练与 Ascend 独立/全双工部署对照。
 
 根据上游 [MiniCPM-o MRv2 profiles](https://docs.vllm.ai/projects/vllm-omni/en/latest/design/minicpm_o45_mrv2_performance/) 的 CUDA turn 配置，Talker 可以采用 K-step 连续执行；也可以配置独立 Talker DSpark Draft。前者将连续 codec frame 的计算推进放在更紧凑的执行路径上，后者用候选和验证减少目标模型的生成开销。它们不是同一种算法，即使运行时复用某些基础设施。
 
@@ -555,9 +555,9 @@ Thinker 通常是以 LLM Runtime 为核心的工程师最容易深入的模块�
 
 这也与我在 SGLang 中使用 Nsight 对组件归因、在 Ascend 上使用 msprof 进行阶段 profiling 的经验一致：先确定系统瓶颈，再优化局部算子，并通过同口径端到端测试验证收益。
 
-## 11. 工程案例：从 B300 Draft 到 Ascend 910C
+## 11. 工程案例：从 GPU Draft 到 Ascend 910C
 
-我的 [MiniCPM-o 4.5 / Ascend 项目](https://github.com/Phoenix3334/minicpmo45-ascend) 使用 DeepSpec 续训 DSpark Draft，并在 llama.cpp-omni / ggml-CANN 上进行部署与优化。冻结 Target 后，对 Daily-Omni、Video-MME、Seed-TTS 等 4,197 个多模态样本预计算教师特征，再在 8×B300（DP8）上训练五层 Draft；随后转换 GGUF 并接入昇腾运行时。
+我的 [MiniCPM-o 4.5 / Ascend 项目](https://github.com/Phoenix3334/minicpmo45-ascend) 使用 DeepSpec 续训 DSpark Draft，并在 llama.cpp-omni / ggml-CANN 上进行部署与优化。冻结 Target 后，对 Daily-Omni、Video-MME、Seed-TTS 等 4,197 个多模态样本预计算教师特征，再在 8 GPUs（DP8）上训练五层 Draft；随后转换 GGUF 并接入昇腾运行时。
 
 这里的关键不是给多模态大模型重新做预训练，而是利用目标模型特征学习更便宜的候选生成。在部署阶段则要处理 KV 位置、接受 token 提交和全双工状态对齐。
 

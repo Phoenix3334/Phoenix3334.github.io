@@ -145,7 +145,7 @@ __global__ void consumer() {
 
 Together AI 在 2026 年 11 月的[技术文章](https://www.together.ai/blog/road-to-together-compiler)中给出了如下微基准（单位 ns）：
 
-| 执行或同步机制 | H100 | B200 |
+| 执行或同步机制 | H100 | GPU |
 | --- | ---: | ---: |
 | 普通 Launch | 2077 | 2496 |
 | CUDA Graph | 1051 | 915 |
@@ -179,19 +179,19 @@ Fusion benefit ≈ saved launch + saved materialization + extra overlap
 
 ### 6. Together Compiler：从全模型融合到持续优化
 
-Together AI 报告其早期全模型 Megakernel 很难扩展到更多模型和业务配置。在 H100 的 Llama 1B 实验中，默认编译器 Kernel 配合 CUDA Graph 与 PDL 已恢复其手写方案约 98% 的性能；在 B200 的 Llama 3.2 1B 测试中，进一步使用 Agent 驱动的 Together Compiler 获得如下结果：
+Together AI 报告其早期全模型 Megakernel 很难扩展到更多模型和业务配置。在 H100 的 Llama 1B 实验中，默认编译器 Kernel 配合 CUDA Graph 与 PDL 已恢复其手写方案约 98% 的性能；在 GPU 的 Llama 3.2 1B 测试中，进一步使用 Agent 驱动的 Together Compiler 获得如下结果：
 
-| B200 · Llama 3.2 1B | Decode throughput |
+| GPU · Llama 3.2 1B | Decode throughput |
 | --- | ---: |
 | CUDA Graph + PDL | 1,249 tok/s |
 | 手写 Megakernel | 1,649 tok/s |
 | Together Compiler | 2,118 tok/s |
 
-最后一项比手写实现高约 28%。不要把 H100 的 98% 误用到 B200 上；这两组实验不能说明所有模型都应取消 Megakernel。其启示是：优化框架应能持续改进多个 Kernel 与融合片段，而非锁定一种执行形态。[来源：Together AI，2026-11-16](https://www.together.ai/blog/road-to-together-compiler)。
+最后一项比手写实现高约 28%。不要把 H100 的 98% 误用到 GPU 上；这两组实验不能说明所有模型都应取消 Megakernel。其启示是：优化框架应能持续改进多个 Kernel 与融合片段，而非锁定一种执行形态。[来源：Together AI，2026-11-16](https://www.together.ai/blog/road-to-together-compiler)。
 
 ### 7. SGLang：面向低延迟 Decode 的 Layer-level Megakernel
 
-[SGLang 的 Muse Spark Open 优化](https://www.lmsys.org/blog/2026-11-05-muse-spark-open-ultrafast/)报告，在 8×GB300、GSM8K、一次一个请求的测试下，每层 Attention + MoE 融合配合其他优化使 Decode 从 517 tok/s 提升到 1,109 tok/s（约 2.14×）。这是整个方案的收益，不能全部归因于单一融合操作。
+[SGLang 的 Muse Spark Open 优化](https://www.lmsys.org/blog/2026-11-05-muse-spark-open-ultrafast/)报告，在 8 GPUs、GSM8K、一次一个请求的测试下，每层 Attention + MoE 融合配合其他优化使 Decode 从 517 tok/s 提升到 1,109 tok/s（约 2.14×）。这是整个方案的收益，不能全部归因于单一融合操作。
 
 方案重点是细粒度硬件资源调度：专职 Warp、权重预取、不同作用域的同步和 Draft/Verify 优化等。保留 Layer 边界也有助于控制单个 Kernel 的规模。它说明极低延迟场景仍可能值得投入手写融合；大并发 Serving 需要独立测试。
 
@@ -203,9 +203,9 @@ Together AI 报告其早期全模型 Megakernel 很难扩展到更多模型和�
 
 ### 9. VibeSys：让 Agent 探索跨硬件实现
 
-[University of Washington SyFI Lab 的 VibeSys](https://syfi.cs.washington.edu/blog/2026-11-30-megakernels/)尝试用协作 Agent 生成并优化 Megakernel，涵盖 NVIDIA、AMD 和 AWS 等平台。在其六种工作负载上，相对所选非 Agent 基线的几何平均加速分别为 B300 1.69×、MI350X 2.20×、Trainium2 1.65×。
+[University of Washington SyFI Lab 的 VibeSys](https://syfi.cs.washington.edu/blog/2026-11-30-megakernels/)尝试用协作 Agent 生成并优化 Megakernel，涵盖 NVIDIA、AMD 和 AWS 等平台。在其六种工作负载上，相对所选非 Agent 基线的几何平均加速分别为 GPU 1.69×、MI350X 2.20×、Trainium2 1.65×。
 
-但同一文章也报告了反例：在 4×GB300、Batch 1 的 DeepSeek-V4.1-Flash 上，Agent 方案只有专用 sgl-nvidia-mega 基线吞吐的 0.25×，也只有 stock SGLang 的 0.34×。这提醒我们，多卡通信与复杂 MoE 的优化仍不能仅依赖代码生成能力。
+但同一文章也报告了反例：在 4 GPUs、Batch 1 的 DeepSeek-V4.1-Flash 上，Agent 方案只有专用 sgl-nvidia-mega 基线吞吐的 0.25×，也只有 stock SGLang 的 0.34×。这提醒我们，多卡通信与复杂 MoE 的优化仍不能仅依赖代码生成能力。
 
 | 路线 | 主要搜索或设计空间 | 主要挑战 |
 | --- | --- | --- |

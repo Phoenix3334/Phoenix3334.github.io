@@ -21,7 +21,7 @@ tags: [AI-Infra, CI-CD, SGLang, Testing, Agent, GPU, MLOps]
 </details>
 
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · 你在 #43786 怎么做精度和性能验证？</strong></summary>
-<p><strong>参考回答：</strong>保留 BF16 rounding 与 UE8M0 scale 布局，检查 FP8 byte、packed scale、stride，覆盖 8 种 T、2 种 G，graph replay 更新输入。最终 B200 CI 7/7；历史 B300 backport 60K/C16 input TPS +1.61%，TTFT −1.54%，最终重构未重新实测完整服务。</p>
+<p><strong>参考回答：</strong>保留 BF16 rounding 与 UE8M0 scale 布局，检查 FP8 byte、packed scale、stride，覆盖 8 种 T、2 种 G，graph replay 更新输入。最终 GPU CI 7/7；历史 GPU backport 60K/C16 input TPS +1.61%，TTFT −1.54%，最终重构未重新实测完整服务。</p>
 <figure style="margin:12px 0"><a href="/assets/posts/dsv4-inverse-rope-fp8-fusion.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/dsv4-inverse-rope-fp8-fusion.svg" width="100%" alt="复习示意图：dsv4-inverse-rope-fp8-fusion" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
 </details>
 
@@ -447,8 +447,8 @@ CANN-Bench 的硬件锚定评分可以作为候选排名的参考；如果目标
 | --- | --- |
 | 数值与布局 | 对比原生产路径 FP8 code、packed scale 与 stride，覆盖 8 种 token 数及 2 种 group 数 |
 | Runtime | CUDA Graph capture 后更新输入再 replay；避免静态捕获旧值 |
-| 上游 Kernel CI | B200 对应测试文件 7/7 通过 |
-| Serving A/B | 历史 8×B300 backport，60k input / 1 output、C16，input TPS +1.61%、median TTFT 均值 -1.54% |
+| 上游 Kernel CI | GPU 对应测试文件 7/7 通过 |
+| Serving A/B | 历史 8 GPUs backport，60k input / 1 output、C16，input TPS +1.61%、median TTFT 均值 -1.54% |
 | 证据边界 | 历史 backport 早于最终重构，最终合入实现未独立复测完整模型性能；一次早期 greedy baseline 差异未定位 |
 
 这也解释了面试中“如何评判算子精度和性能”的两层答案：先交代 Evaluation 的具体契约（参考实现、数值/布局、GPU 时间与 E2E 回归），再交代 Harness 如何复用现成测试、隔离候选、自动验收、记录实验和回滚。无需每轮手算误差或重写脚本，但必须知道现有裁判覆盖什么、不覆盖什么。

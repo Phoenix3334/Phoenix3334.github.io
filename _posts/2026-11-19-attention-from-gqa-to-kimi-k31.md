@@ -15,7 +15,7 @@ tags: [Attention, FlashAttention, FlashMLA, FlashKDA, GQA, MLA, DSA, KDA, Kimi-K
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>01 / 算子与模型结构 · PR、RoPE、wo_a、FP8、精度验收</strong></summary>
 <div style="padding:8px 0 0">
 <details class="hybrid-question"><summary><strong>01 · 介绍你做的 Inverse RoPE + FP8 Fusion PR。</strong></summary>
-<p><strong>主回答：</strong>我做的是 SGLang #43786，优化 DeepSeek-V4 Attention output 到 wo_a FP8 DeepGEMM 的前处理。V4 的 Shared KV 同时作为 Key 和 Value，512 维中最后 64 维带 RoPE，因此 Attention 输出需要按当前 Query 的位置做逆旋转，把绝对位置旋转变成相对旋转。下游 wo_a 需要 FP8 Activation，所以我把 inverse RoPE 融进 group-wise FP8 quantization，消除中间 BF16 尾部数据的全局内存往返和一次 kernel launch。融合时保留 BF16 rounding boundary、UE8M0 packed scale 与原有 PDL/Graph 契约。历史 B300 60k Prefill 对照 Input TPS 提升约 1.61%，最终上游 B200 kernel CI 7/7 通过；这两组证据属于不同版本。</p>
+<p><strong>主回答：</strong>我做的是 SGLang #43786，优化 DeepSeek-V4 Attention output 到 wo_a FP8 DeepGEMM 的前处理。V4 的 Shared KV 同时作为 Key 和 Value，512 维中最后 64 维带 RoPE，因此 Attention 输出需要按当前 Query 的位置做逆旋转，把绝对位置旋转变成相对旋转。下游 wo_a 需要 FP8 Activation，所以我把 inverse RoPE 融进 group-wise FP8 quantization，消除中间 BF16 尾部数据的全局内存往返和一次 kernel launch。融合时保留 BF16 rounding boundary、UE8M0 packed scale 与原有 PDL/Graph 契约。历史 GPU 60k Prefill 对照 Input TPS 提升约 1.61%，最终上游 GPU kernel CI 7/7 通过；这两组证据属于不同版本。</p>
 <p><strong>追问：</strong>是否融合了 FlashMLA 或 GEMM？没有，主 Attention 和 wo_a GEMM 仍是独立计算，PR 只融合它们之间的前处理。</p>
 <p><strong>追问：wo_a / wo_b 的 Shape？</strong> wo_a 是原生分组低秩输出投影的第一阶段。V4-Pro 全局 128 个 512 维 Head 分成 16 组，每组 4096→1024，拼接为 16384 维后由 wo_b 投影到 7168。wo_a 是分组 GEMM，wo_b 融合组间信息。相对假设的 Dense W_O，这一结构的参数量与理论投影 FLOPs 约减少 60.7%；这是模型架构收益，不是我做的 inverse RoPE + FP8 fusion 的收益。我的 PR 仅减少 wo_a 前处理中的中间全局读写与一次 launch。实际单卡 Shape 以 Attention 并行布局为准。</p><figure style="margin:12px 0"><a href="/assets/posts/dsv4-inverse-rope-fp8-fusion.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/dsv4-inverse-rope-fp8-fusion.svg" width="100%" alt="算子融合前后：Inverse RoPE → FP8 Quant → DeepGEMM" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">算子融合前后：Inverse RoPE → FP8 Quant → DeepGEMM · 点击查看原图</figcaption></figure>
 </details>
@@ -41,7 +41,7 @@ tags: [Attention, FlashAttention, FlashMLA, FlashKDA, GQA, MLA, DSA, KDA, Kimi-K
 <pre><code>原路径：FP32 rotate → BF16 store/load → absmax → scale → FP8
 融合后：FP32 rotate → BF16 cast       → absmax → scale → FP8</code></pre>
 <p><strong>面试追问：</strong>为什么不是 KV Cache 量化？因为输入是 Attention output activation，而非历史 KV；为什么不是 GEMM fusion？因为 wo_a 仍是独立 DeepGEMM。全局内存逻辑读写减少约 256 × T × H_local 字节（忽略缓存等因素），实际 HBM 流量以 profiling 为准。</p>
-<p><strong>验收：</strong>FP8 bytes、packed int32 scale、stride 和 Graph replay；最终 B200 Kernel CI 7/7。历史 B300 Prefill +1.61% 来自重构前 backport，并非最终版本重新实测。</p>
+<p><strong>验收：</strong>FP8 bytes、packed int32 scale、stride 和 Graph replay；最终 GPU Kernel CI 7/7。历史 GPU Prefill +1.61% 来自重构前 backport，并非最终版本重新实测。</p>
 <figure style="margin:12px 0"><a href="/assets/posts/dsv4-fp8-quant-rounding.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/dsv4-fp8-quant-rounding.svg" width="100%" alt="FP8 分组、Scale 和 BF16 舍入边界" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">FP8 分组、Scale 和 BF16 舍入边界 · 点击查看原图</figcaption></figure>
 </details>
 
@@ -92,7 +92,7 @@ tags: [Attention, FlashAttention, FlashMLA, FlashKDA, GQA, MLA, DSA, KDA, Kimi-K
 <p><strong>追问：</strong>为什么我的融合 PR 主要针对 Blackwell 路径？它针对 CUDA UE8M0 FP8 wo_a 的特定数据格式与 Kernel；Hopper FP32 scale 路径和其他 Backend 需独立适配与验证。</p></details>
 
 <details class="hybrid-question"><summary><strong>12 · MiniCPM-o 的 DSpark 训推为什么最终实时路径没用？</strong></summary>
-<p><strong>主回答：</strong>我冻结 Qwen3-8B LLM Backbone，从多层 Target Hidden States 建立离线 Teacher Cache，然后用 B300 八卡 DP 适配 DSpark Draft。独立文本评测改善了接受长度，Ascend 独立生成也有加速。但全双工 Omni 还包含 Encoder、Talker 和音频生成等组件，短 Chunk 不能充分摊销 Draft/Verify，实时输出出现碎片化，最终未将 DSpark 晋升到实时 Thinker 路径。具体同步/状态问题仍是待验证假设，不能直接把退化归结为训练精度差。轻量 N-gram 不需要神经 Draft，但最终配置以项目记录为准。</p>
+<p><strong>主回答：</strong>我冻结 Qwen3-8B LLM Backbone，从多层 Target Hidden States 建立离线 Teacher Cache，然后用 GPU 八卡 DP 适配 DSpark Draft。独立文本评测改善了接受长度，Ascend 独立生成也有加速。但全双工 Omni 还包含 Encoder、Talker 和音频生成等组件，短 Chunk 不能充分摊销 Draft/Verify，实时输出出现碎片化，最终未将 DSpark 晋升到实时 Thinker 路径。具体同步/状态问题仍是待验证假设，不能直接把退化归结为训练精度差。轻量 N-gram 不需要神经 Draft，但最终配置以项目记录为准。</p>
 <p><strong>追问：</strong>哪部分数据最耗时？离线 Teacher Forward/Rollout 与 Hidden 提取、写入 Cache 的整个准备环节耗时显著；不要在没有独立计时的情况下把耗时全部归到某个子步骤。详见 <a href="/blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/">投机解码训推案例</a>。</p></details>
 </div>
 </details>
@@ -1194,11 +1194,11 @@ PR 的 CUDA 实现复用了 `SGLANG_OPT_FP8_WO_A_FUSED_INVROPE`，默认关闭�
 | Shape | T={0,1,32,100,777,2047,8192,8193}；G={2,16}；D=4096 |
 | Layout | FP8 output 与 scale 的 stride 一致 |
 | Graph | Capture 后更新输入，再 replay，验证结果 |
-| 最终上游 Kernel CI | B200 7/7 通过，Hosted lint 通过 |
-| 历史 Serving A/B | 8×B300，DeepSeek-V4-Pro，TP8/DP8，60k input / 1 output，C16/N160 |
+| 最终上游 Kernel CI | GPU 7/7 通过，Hosted lint 通过 |
+| 历史 Serving A/B | 8 GPUs，DeepSeek-V4-Pro，TP8/DP8，60k input / 1 output，C16/N160 |
 | 历史结果 | input TPS 101,710 → 103,349（+1.61%）；各轮 median TTFT 的均值 9.600 → 9.452s（−1.54%） |
 
-注意，最后两项来自重构前 aiopt v0.5.21 本地 backport，每个实验臂一次 server startup、三个 seed，不是最终合入代码的独立全模型复测。早期一次 baseline greedy probe 差异也没有定位；后续文本匹配不能证明全模型 logits bitwise 一致。最终版本的 B200 kernel correctness 与 Graph 测试不是 E2E 性能证据。
+注意，最后两项来自重构前 aiopt v0.5.21 本地 backport，每个实验臂一次 server startup、三个 seed，不是最终合入代码的独立全模型复测。早期一次 baseline greedy probe 差异也没有定位；后续文本匹配不能证明全模型 logits bitwise 一致。最终版本的 GPU kernel correctness 与 Graph 测试不是 E2E 性能证据。
 
 这就是我面试时应该讲清楚的证据链：**模型结构为什么要求 inverse RoPE → 下游 DeepGEMM 为什么要求 FP8 activation → Fusion 改变哪一段数据流 → 如何保持数值和布局 → 如何在真实硬件上验证。** 更多评测与 Git/CI 管理方法见 [CI/CD 与 Agent 质量门禁](/blog/2026/11/20/from-issue-pr-to-cicd-review/)。
 
@@ -1209,7 +1209,7 @@ PR 的 CUDA 实现复用了 `SGLANG_OPT_FP8_WO_A_FUSED_INVROPE`，默认关闭�
 ### A. Attention 与算子融合
 
 <details class="hybrid-question" open><summary><strong>01 · 介绍你做的 Inverse RoPE + FP8 Fusion PR。</strong></summary>
-<p><strong>主回答：</strong>我做的是 SGLang #43786，优化 DeepSeek-V4 Attention output 到 wo_a FP8 DeepGEMM 的前处理。V4 的 Shared KV 同时作为 Key 和 Value，512 维中最后 64 维带 RoPE，因此 Attention 输出需要按当前 Query 的位置做逆旋转，把绝对位置旋转变成相对旋转。下游 wo_a 需要 FP8 Activation，所以我把 inverse RoPE 融进 group-wise FP8 quantization，消除中间 BF16 尾部数据的全局内存往返和一次 kernel launch。融合时保留 BF16 rounding boundary、UE8M0 packed scale 与原有 PDL/Graph 契约。历史 B300 60k Prefill 对照 Input TPS 提升约 1.61%，最终上游 B200 kernel CI 7/7 通过；这两组证据属于不同版本。</p>
+<p><strong>主回答：</strong>我做的是 SGLang #43786，优化 DeepSeek-V4 Attention output 到 wo_a FP8 DeepGEMM 的前处理。V4 的 Shared KV 同时作为 Key 和 Value，512 维中最后 64 维带 RoPE，因此 Attention 输出需要按当前 Query 的位置做逆旋转，把绝对位置旋转变成相对旋转。下游 wo_a 需要 FP8 Activation，所以我把 inverse RoPE 融进 group-wise FP8 quantization，消除中间 BF16 尾部数据的全局内存往返和一次 kernel launch。融合时保留 BF16 rounding boundary、UE8M0 packed scale 与原有 PDL/Graph 契约。历史 GPU 60k Prefill 对照 Input TPS 提升约 1.61%，最终上游 GPU kernel CI 7/7 通过；这两组证据属于不同版本。</p>
 <p><strong>追问：</strong>是否融合了 FlashMLA 或 GEMM？没有，主 Attention 和 wo_a GEMM 仍是独立计算，PR 只融合它们之间的前处理。</p>
 <p><strong>追问：wo_a / wo_b 的 Shape？</strong> wo_a 是原生分组低秩输出投影的第一阶段。V4-Pro 全局 128 个 512 维 Head 分成 16 组，每组 4096→1024，拼接为 16384 维后由 wo_b 投影到 7168。wo_a 是分组 GEMM，wo_b 融合组间信息。相对假设的 Dense W_O，这一结构的参数量与理论投影 FLOPs 约减少 60.7%；这是模型架构收益，不是我做的 inverse RoPE + FP8 fusion 的收益。我的 PR 仅减少 wo_a 前处理中的中间全局读写与一次 launch。实际单卡 Shape 以 Attention 并行布局为准。</p></details>
 
@@ -1258,7 +1258,7 @@ PR 的 CUDA 实现复用了 `SGLANG_OPT_FP8_WO_A_FUSED_INVROPE`，默认关闭�
 <p><strong>追问：</strong>为什么我的融合 PR 主要针对 Blackwell 路径？它针对 CUDA UE8M0 FP8 wo_a 的特定数据格式与 Kernel；Hopper FP32 scale 路径和其他 Backend 需独立适配与验证。</p></details>
 
 <details class="hybrid-question"><summary><strong>12 · MiniCPM-o 的 DSpark 训推为什么最终实时路径没用？</strong></summary>
-<p><strong>主回答：</strong>我冻结 Qwen3-8B LLM Backbone，从多层 Target Hidden States 建立离线 Teacher Cache，然后用 B300 八卡 DP 适配 DSpark Draft。独立文本评测改善了接受长度，Ascend 独立生成也有加速。但全双工 Omni 还包含 Encoder、Talker 和音频生成等组件，短 Chunk 不能充分摊销 Draft/Verify，实时输出出现碎片化，最终未将 DSpark 晋升到实时 Thinker 路径。具体同步/状态问题仍是待验证假设，不能直接把退化归结为训练精度差。轻量 N-gram 不需要神经 Draft，但最终配置以项目记录为准。</p>
+<p><strong>主回答：</strong>我冻结 Qwen3-8B LLM Backbone，从多层 Target Hidden States 建立离线 Teacher Cache，然后用 GPU 八卡 DP 适配 DSpark Draft。独立文本评测改善了接受长度，Ascend 独立生成也有加速。但全双工 Omni 还包含 Encoder、Talker 和音频生成等组件，短 Chunk 不能充分摊销 Draft/Verify，实时输出出现碎片化，最终未将 DSpark 晋升到实时 Thinker 路径。具体同步/状态问题仍是待验证假设，不能直接把退化归结为训练精度差。轻量 N-gram 不需要神经 Draft，但最终配置以项目记录为准。</p>
 <p><strong>追问：</strong>哪部分数据最耗时？离线 Teacher Forward/Rollout 与 Hidden 提取、写入 Cache 的整个准备环节耗时显著；不要在没有独立计时的情况下把耗时全部归到某个子步骤。详见 <a href="/blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/">投机解码训推案例</a>。</p></details>
 
 面试复述统一顺序：**定义与架构原因 → Tensor Shape / 数据流 → 性能或容量瓶颈 → 自己的验证证据 → 适用范围与尚未验证的部分。** 不需要手算每一轮 benchmark，但需要知道现有评测实际验证了什么。

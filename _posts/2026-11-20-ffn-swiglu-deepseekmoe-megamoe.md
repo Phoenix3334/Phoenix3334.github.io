@@ -790,7 +790,7 @@ $$
 
 ### 8.8 论文的实测：Prefill 税下降，Decode 税呈钟形
 
-论文的端到端测试覆盖 Mixtral-8x7B、Qwen2-MoE 与 DeepSeek-V3。Mixtral / Qwen2 使用 8×A100，DeepSeek-V3 使用 8×B200；另有 Mixtral / Qwen 的 H200 Kernel microbenchmark，以及 DeepSeek-V3 的 H200 通信 microbenchmark。不同实验平台不能混成一个端到端结论。
+论文的端到端测试覆盖 Mixtral-8x7B、Qwen2-MoE 与 DeepSeek-V3。Mixtral / Qwen2 使用 8×A100，DeepSeek-V3 使用 8 GPUs；另有 Mixtral / Qwen 的 H200 Kernel microbenchmark，以及 DeepSeek-V3 的 H200 通信 microbenchmark。不同实验平台不能混成一个端到端结论。
 
 | 阶段 / 模型 | 论文报告的代表性结果 |
 | --- | --- |
@@ -822,7 +822,7 @@ $$
 
 先限定实验对象：本节数据来自 SGLang 的 EPLB / MegaMoE 工作点，不是 DeepEP V1/V2 与 MegaMoE 的通信后端 A/B。DeepEP 的 EPV1 数据路径用于解释通信机制，不能把这里的 TPS 变化归因成 DeepEP 的性能结果。
 
-这篇论文给我们之前的实验补上了一个更完整的解释框架，但不能把论文的绝对倍数直接套到我们的 B300 / SGLang MegaMoE 环境。
+这篇论文给我们之前的实验补上了一个更完整的解释框架，但不能把论文的绝对倍数直接套到我们的 GPU / SGLang MegaMoE 环境。
 
 **先看 DSV4.1-Flash 的真实 64K / C32 结果：**
 
@@ -852,7 +852,7 @@ $$
 4. **通信级：** Dispatch / Combine 的实际字节数、Rank 间最大传输量与 p95 延迟。
 5. **阶段级：** 分开测 Prefill 与 Decode，尤其关注 Replica 是否降低 Prefill Straggler，却增加 Decode 的活跃权重集合。
 
-还有一个重要边界：论文的主要测量对象是 vLLM 的 FusedMoE / DeepGEMM 等路径，端到端测试使用 8×A100 和 8×B200，通信微基准另用 8/16×H200；它不是在我们的 B300 + SGLang MegaMoE 上直接测出来的 2–3×。论文的解析模型用于拆分主导税源、解释趋势；它没有把 Compute–Communication Overlap 纳入完整时序模型，预测本身在多数配置下仍有约 10%–30% 误差。因此不能把通信、GEMM 和 Padding 的分项延迟直接相加成 MegaMoE 的端到端时间，也不能替代我们对重叠执行后真实关键路径的测量。
+还有一个重要边界：论文的主要测量对象是 vLLM 的 FusedMoE / DeepGEMM 等路径，端到端测试使用 8×A100 和 8 GPUs，通信微基准另用 8/16×H200；它不是在我们的 GPU + SGLang MegaMoE 上直接测出来的 2–3×。论文的解析模型用于拆分主导税源、解释趋势；它没有把 Compute–Communication Overlap 纳入完整时序模型，预测本身在多数配置下仍有约 10%–30% 误差。因此不能把通信、GEMM 和 Padding 的分项延迟直接相加成 MegaMoE 的端到端时间，也不能替代我们对重叠执行后真实关键路径的测量。
 
 **所以这篇论文对我们的价值不是给出一个新的 EPLB 开关，而是改变 EPLB 的优化目标：从「让 Expert / Rank 的原始计数更均匀」，推进到「让 Prefill 的补齐后关键路径更短，同时不把 Decode 的权重读取成本抬高」。**
 

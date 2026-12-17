@@ -46,7 +46,7 @@ permalink: /blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/
 </details>
 
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>06 · 为什么 MiniCPM-o 的 DSpark 独立推理有效、全双工没采用？</strong></summary>
-<p><strong>参考回答：</strong>冻结 Qwen3-8B target，离线抽取多层 hidden，B300 DP8 训练；独立文本接受长度改善，910C 独立文本 k2 约 1.87×。实时短 chunk 难摊销额外成本，输出碎片化，core RTF 反而恶化。状态同步是待验证假设，不是已经定位根因。最终实时配置未启用 Thinker DSpark。</p>
+<p><strong>参考回答：</strong>冻结 Qwen3-8B target，离线抽取多层 hidden，GPU DP8 训练；独立文本接受长度改善，910C 独立文本 k2 约 1.87×。实时短 chunk 难摊销额外成本，输出碎片化，core RTF 反而恶化。状态同步是待验证假设，不是已经定位根因。最终实时配置未启用 Thinker DSpark。</p>
 <figure style="margin:12px 0"><a href="/assets/posts/speculative-minicpm-training-serving.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-minicpm-training-serving.svg" width="100%" alt="复习示意图：speculative-minicpm-training-serving" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
 </details>
 
@@ -352,10 +352,10 @@ Output TPS ≈ B × E[A] / T_step
 
 ### 15. MiniCPM-o 4.5：为什么 Draft 训练很快，数据准备反而耗时？
 
-在我的 [MiniCPM-o / Ascend 910C 项目](https://github.com/Phoenix3334/minicpmo45-ascend) 中，Target 的 LLM Backbone 为 Qwen3-8B。我使用 DeepSpec 的 DSpark 路线进行 Draft 适配，冻结 MiniCPM-o，提取 5 层 Hidden States（层号 1、9、17、25、33，按项目记录的索引约定）作为训练条件。训练采用 B300 八卡数据并行；Stage 11 从 Stage 10 权重 warmstart。已有 Qwen3 Draft 初始化的具体 provenance 以对应训练配置为准，不将所有阶段都描述为从公开原始 checkpoint 直接开始。
+在我的 [MiniCPM-o / Ascend 910C 项目](https://github.com/Phoenix3334/minicpmo45-ascend) 中，Target 的 LLM Backbone 为 Qwen3-8B。我使用 DeepSpec 的 DSpark 路线进行 Draft 适配，冻结 MiniCPM-o，提取 5 层 Hidden States（层号 1、9、17、25、33，按项目记录的索引约定）作为训练条件。训练采用 GPU 八卡数据并行；Stage 11 从 Stage 10 权重 warmstart。已有 Qwen3 Draft 初始化的具体 provenance 以对应训练配置为准，不将所有阶段都描述为从公开原始 checkpoint 直接开始。
 
 <figure class="technical-figure">
-  <a href="/assets/posts/speculative-minicpm-training-serving.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-minicpm-training-serving.svg" width="100%" alt="冻结 Target、离线特征缓存、B300 数据并行训练、独立评测与 Ascend 910C 全双工部署决策" loading="lazy" decoding="async"></a>
+  <a href="/assets/posts/speculative-minicpm-training-serving.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-minicpm-training-serving.svg" width="100%" alt="冻结 Target、离线特征缓存、GPU 数据并行训练、独立评测与 Ascend 910C 全双工部署决策" loading="lazy" decoding="async"></a>
   <figcaption>图 3 · 根据公开项目记录整理的训推链路，各数值属于不同测试阶段，不能直接合并计算全系统收益。<a href="/assets/posts/speculative-minicpm-training-serving.svg" target="_blank" rel="noopener noreferrer">查看高清图 ↗</a></figcaption>
 </figure>
 
@@ -364,7 +364,7 @@ Output TPS ≈ B × E[A] / T_step
 | 离线数据 | 4,197 样本；约 214.5 万缓存 Token |
 | 特征 | 5×4096 = 20,480 维 / Token |
 | Teacher Cache | 98.21 GiB；生成约 113.8 min |
-| 训练 | B300 DP8；150 optimizer steps；有效 Batch 32 |
+| 训练 | GPU DP8；150 optimizer steps；有效 Batch 32 |
 | 受控文本评测 | 644 样本；记录的 AL 3.4923 → 3.8620，约 +10.6% |
 | Ascend 910C 独立文本 | k=2：1.87×；k=3：1.80×；k=7：1.75× |
 | 独立多模态 | 15-frame 测试约 1.49× |
@@ -378,7 +378,7 @@ DSpark 只优化 Thinker 的 AR Decode，不直接优化全部 Vision/Audio Enco
 
 ### 16. SGLang：从 DSpark SPS 压测到 Kernel Correctness
 
-我在 B300 上测试 DeepSeek-V4-Pro DSpark 的 SPS/Compact Verify 时，报告了 TP8 CUDA Graph 相关的非法显存访问（[Issue #31023](https://github.com/sgl-project/sglang/issues/31023) 与 [#33356](https://github.com/sgl-project/sglang/issues/33356)）。最终调查区分了控制面预算一致性、CUDA Graph 初始化边界及真实 Ragged 输入下的 c128 planner 共享内存竞态。
+我在 GPU 上测试 DeepSeek-V4-Pro DSpark 的 SPS/Compact Verify 时，报告了 TP8 CUDA Graph 相关的非法显存访问（[Issue #31023](https://github.com/sgl-project/sglang/issues/31023) 与 [#33356](https://github.com/sgl-project/sglang/issues/33356)）。最终调查区分了控制面预算一致性、CUDA Graph 初始化边界及真实 Ragged 输入下的 c128 planner 共享内存竞态。
 
 在同一 GPU session 的最小复现中，原始方案产生 13,111 / 30,000 个越界 plan，增加 barrier 或删除冗余初始化的方案均为 0 / 30,000。最终 no-init 补丁由 [PR #32467](https://github.com/sgl-project/sglang/pull/32467) 作者实现；我的贡献是报告、复现、因果对照、Kernel 验证与 Review，不是最终补丁作者。该结果仅对应公开记录的输入和运行环境，详见 [排障专题](/blog/2026/11/24/dspark-sps-runtime-correctness/)。
 

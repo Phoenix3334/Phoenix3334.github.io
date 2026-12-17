@@ -449,7 +449,7 @@ Nsight 中独立 NCCL Kernel 占比下降，不代表通信消失。融合 Kerne
 
 #### 14.1 11 月 4 日：九组真实 Token 物理布局对照
 
-v0.5.23 deployment build，四张 B30Z/B300-class GPU，同一台八卡主机，TP4 / EP4 / attention-DP4，MegaMoE，CUDA 13.0，真实 ShareGPT 长对话约 64K，C32，output length 1，每组 512 请求；这是 Prefill-dominated ordinary serving，并非真实的双节点 PD 分离。吞吐为 aggregate input tokens/s。
+v0.5.23 deployment build，同一台八卡主机上的 4 GPUs，TP4 / EP4 / attention-DP4，MegaMoE，CUDA 13.0，真实 ShareGPT 长对话约 64K，C32，output length 1，每组 512 请求；这是 Prefill-dominated ordinary serving，并非真实的双节点 PD 分离。吞吐为 aggregate input tokens/s。
 
 | Layout | Dispatch | 冗余槽位 | Input tok/s | vs baseline |
 | --- | --- | ---: | ---: | ---: |

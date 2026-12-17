@@ -3,7 +3,7 @@ layout: post
 title: "SGLang DP Health：一次没有报错的吞吐退化，根因却在请求路由"
 date: 2026-11-18 11:10:00 +0800
 lang: zh-CN
-summary: "从 B300 上偶发的 Prefill 吞吐下降出发，复盘 generation-health 如何污染 DPC 用户路由状态，以及如何通过 2×2 受控实验确认并修复。"
+summary: "从 GPU 上偶发的 Prefill 吞吐下降出发，复盘 generation-health 如何污染 DPC 用户路由状态，以及如何通过 2×2 受控实验确认并修复。"
 tags: [SGLang, DP, Performance, Debugging]
 ---
 
@@ -25,7 +25,7 @@ tags: [SGLang, DP, Performance, Debugging]
 
 ## 01 · 一个看起来不像 Bug 的性能问题
 
-测试环境是 DeepSeek-V4-Pro、8×B300，使用 TP8/DP8、DP Attention、MegaMoE 与 PrefillDelayer。工作负载固定为 **60k 输入 / 1 输出、C16、160 个请求**，主要用于观察 Prefill 处理能力。
+测试环境是 DeepSeek-V4-Pro、8 GPUs，使用 TP8/DP8、DP Attention、MegaMoE 与 PrefillDelayer。工作负载固定为 **60k 输入 / 1 输出、C16、160 个请求**，主要用于观察 Prefill 处理能力。
 
 异常运行里，系统没有报错，请求也全部返回；真正不正常的是**各 DP rank 拿到的用户请求，以及最终形成的有效 batch**。正常情况下，用户任务在 rank 之间较均匀；LOW 运行里，per-rank work inventory 出现偏斜，有效 batch 缩小，整体吞吐随之下降。
 
@@ -101,7 +101,7 @@ DPC 的工作不是执行模型，而是决定请求应该交给哪个 DP rank�
 | EP（Expert Parallelism）/ MegaMoE | 将 MoE Expert 计算及相应 Token dispatch/通信组织起来 | Attention 局部独立不等于 MoE 全路径完全独立 |
 | PrefillDelayer | 调整 Prefill 的工作推进、等待与批次组织 | 可能放大上下游失衡的表现，但不是修改 DPC 状态的代码路径 |
 
-在本次 **8×B300 的 TP8/DP8** 配置中，这些并行维度有共享的物理设备与不同的逻辑划分，不能把数字简单乘成 64 块 GPU。具体并行映射由模型结构、DP Attention 和 MoE 组织方式决定。
+在本次 **8 GPUs 的 TP8/DP8** 配置中，这些并行维度有共享的物理设备与不同的逻辑划分，不能把数字简单乘成 64 块 GPU。具体并行映射由模型结构、DP Attention 和 MoE 组织方式决定。
 
 理解了这个差别，才容易看出为什么 DPC 的影响如此大：它改变的不是一个 Kernel 的运行速度，而是 **哪份用户工作由哪个逻辑 DP rank 承接**。在后续阶段仍存在跨 rank 协作的场景下，这种不均衡可能转化为有效计算资源利用率的损失。
 
@@ -189,7 +189,7 @@ RR 指针本身确实简单，但请求路由并不只由一个加法组成。�
 
 这比在外层简单“少发健康检查”更可靠，因为它明确了 **State Ownership：状态归谁所有，谁可以修改它**。
 
-验证同样分层看待：历史 B300 受控实验说明了具体故障族的性能因果；最终 rebased 代码的 **30 项 CPU 测试**证明相关路由与边界语义得到回归覆盖。需要诚实区分：**最终 rebase 之后没有重做同一轮 B300 性能测试**，因此不能把不同阶段的证据说成同一次实验。
+验证同样分层看待：历史 GPU 受控实验说明了具体故障族的性能因果；最终 rebased 代码的 **30 项 CPU 测试**证明相关路由与边界语义得到回归覆盖。需要诚实区分：**最终 rebase 之后没有重做同一轮 GPU 性能测试**，因此不能把不同阶段的证据说成同一次实验。
 
 ## 09 · 回归测试应该守住哪些边界
 
@@ -204,7 +204,7 @@ RR 指针本身确实简单，但请求路由并不只由一个加法组成。�
 | Mixed batch | 仅在确实包含用户请求时刷新 User LB budget |
 | P/D <code>FOLLOW_BOOTSTRAP_ROOM</code> | 不破坏依赖请求特定信息的路由路径 |
 
-最终 rebased 代码的针对性 CPU 测试达到 **30 passed**。这类测试保障控制面状态隔离的**语义正确性**，不应和 B300 的吞吐实验混成一个结果：CPU 测试守住接口契约；GPU 压测验证真实运行时是否还有故障表现。
+最终 rebased 代码的针对性 CPU 测试达到 **30 passed**。这类测试保障控制面状态隔离的**语义正确性**，不应和 GPU 的吞吐实验混成一个结果：CPU 测试守住接口契约；GPU 压测验证真实运行时是否还有故障表现。
 
 从生产可观测性角度，我还会优先保留一个分层仪表盘的思路：
 
@@ -232,4 +232,4 @@ Runtime：Prefill TPS、TTFT、MoE/通信利用情况
 
 **参考与代码**：[PR #35721](https://github.com/sgl-project/sglang/pull/35721) · [Issue #35241](https://github.com/sgl-project/sglang/issues/35241)
 
-*实验边界：以上数字来自对应 DeepSeek-V4-Pro、8×B300、60k/1、C16/N160 的历史部署配置；不能推广为所有模型和所有 DP 拓扑的通用吞吐结论。*
+*实验边界：以上数字来自对应 DeepSeek-V4-Pro、8 GPUs、60k/1、C16/N160 的历史部署配置；不能推广为所有模型和所有 DP 拓扑的通用吞吐结论。*

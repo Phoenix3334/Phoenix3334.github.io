@@ -331,7 +331,7 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
       <div class="wrap">
         <div class="section-head">
           <div><p class="eyebrow" data-i18n="sglang-kicker">BAIDU AI CLOUD · RUNTIME ENGINEERING</p><h2 data-i18n="sglang-title">Reliable LLM serving</h2></div>
-          <p data-i18n="sglang-intro">SGLang runtime work on B300 and GB300: tracing request routing, asynchronous execution and memory ownership, then carrying validated fixes upstream.</p>
+          <p data-i18n="sglang-intro">SGLang runtime work on NVIDIA GPU platforms: tracing request routing, asynchronous execution and memory ownership, then carrying validated fixes upstream.</p>
           <p data-i18n="sglang-release-proof" style="margin-top:12px;font-size:14px;line-height:1.8"><strong>SGLang Contributor</strong> · <a class="inline-link" href="https://github.com/sgl-project/sglang/commits?author=Phoenix3334" target="_blank" rel="noreferrer">Upstream commits</a></p>
         </div>
 
@@ -348,7 +348,7 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
                 <p data-i18n="pp-lifetime"><strong>3. Extend storage lifetime at the shared launch boundary.</strong> CPU scheduling could drop the old reference while a forward-stream read was still queued. The next receive could reuse the same storage and overwrite that microbatch's activations. In <code>_pp_launch_batch</code>, I used <code>record_stream(self.forward_stream)</code> on each non-CPU proxy tensor before <code>run_batch</code>. This tells the allocator to retain storage until forward-stream use completes. Existing stream dependencies still determine execution order.</p>
                 <div class="table-scroll" tabindex="0" role="region" aria-labelledby="pp-ab-caption">
                   <table class="result-table">
-                    <caption data-i18n="pp-ab-caption" id="pp-ab-caption">Kimi-K3 · 8×B300 · v0.5.22 · fake P/D · C64 · requests with at least 20 consecutive token-0 outputs</caption>
+                    <caption data-i18n="pp-ab-caption" id="pp-ab-caption">Kimi-K3 · 8 GPUs · v0.5.22 · fake P/D · C64 · requests with at least 20 consecutive token-0 outputs</caption>
                     <thead><tr><th data-i18n="pp-ab-shape" scope="col">Configuration</th><th data-i18n="pp-ab-depth" scope="col">Async depth</th><th data-i18n="pp-ab-before" scope="col">Before</th><th data-i18n="pp-ab-after" scope="col">After</th></tr></thead>
                     <tbody>
                       <tr><th scope="row">PP2 × TP4</th><td>2</td><td>51/192</td><td><strong>0/192</strong></td></tr>
@@ -359,19 +359,19 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
                     </tbody>
                   </table>
                 </div>
-                <p data-i18n="pp-boundary" class="boundary">The table reports single-node B300 correctness tests using fake transfer. The PR records the tested patch variants and separate communication-overlap follow-ups. The corrupted-output runs served as failure reproductions.</p>
+                <p data-i18n="pp-boundary" class="boundary">The table reports single-node GPU correctness tests using fake transfer. The PR records the tested patch variants and separate communication-overlap follow-ups. The corrupted-output runs served as failure reproductions.</p>
                 <div data-i18n="pp-issue"><a class="inline-link" href="https://github.com/sgl-project/sglang/issues/47613" target="_blank" rel="noreferrer">Original investigation · #47613</a> · <a class="inline-link" href="https://github.com/sgl-project/sglang/pull/47614" target="_blank" rel="noreferrer">Merged fix and validation · #47614</a></div>
               </div>
             </details>
           </div>
-          <div class="open-project-proof"><strong>PR #47614</strong><span data-i18n="pp-merged">authored · merged · 2 Nov 2026</span><strong>51–98 → 0</strong><span data-i18n="pp-probe">affected requests / 192 · PP2 depths 2 and 3 · tested B300 stack</span></div>
+          <div class="open-project-proof"><strong>PR #47614</strong><span data-i18n="pp-merged">authored · merged · 2 Nov 2026</span><strong>51–98 → 0</strong><span data-i18n="pp-probe">affected requests / 192 · PP2 depths 2 and 3 · tested GPU stack</span></div>
         </article>
 
         <article class="open-project" id="project-dp-health">
           <div class="open-project-copy">
             <div class="open-project-index" data-i18n="dp-index">REQUEST ROUTING</div>
           <div class="project-title"><img class="project-logo" src="https://github.com/sgl-project.png?size=88" alt="SGLang"><h3><a href="https://github.com/sgl-project/sglang/pull/35721" target="_blank" rel="noreferrer" data-i18n="dp-title">DP · Isolating health-check routing state</a></h3></div>
-            <p>Repeated DeepSeek-V4-Pro Prefill runs on 8×B300 showed intermittent throughput drops. I traced the trigger to generation-health requests changing shared DPC user-routing state before scheduler admission. After isolating health dispatch, all four patched health-ON runs reached <strong>94.56–94.70k input tok/s</strong>. <strong>PR #35721</strong> shipped in <a href="https://github.com/sgl-project/sglang/releases/tag/v0.5.22" target="_blank" rel="noreferrer">v0.5.22</a>.</p>
+            <p>Repeated DeepSeek-V4-Pro Prefill runs on 8 GPUs showed intermittent throughput drops. I traced the trigger to generation-health requests changing shared DPC user-routing state before scheduler admission. After isolating health dispatch, all four patched health-ON runs reached <strong>94.56–94.70k input tok/s</strong>. <strong>PR #35721</strong> shipped in <a href="https://github.com/sgl-project/sglang/releases/tag/v0.5.22" target="_blank" rel="noreferrer">v0.5.22</a>.</p>
             <details class="work-detail" id="dp-debug-case">
               <summary data-i18n="dp-detail-title">Investigation and controlled experiments</summary>
               <div class="detail-body">
@@ -381,7 +381,7 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
                 <p data-i18n="dp-ab-copy"><strong>4. Isolate the cause with a 2×2.</strong> On 26 August I held the image, workload, DP Attention, PrefillDelayer and external <code>GET /health</code> polling fixed. Each round started a fresh server and varied only the patch and generation-health request creation. <a class="inline-link" href="https://github.com/sgl-project/sglang/issues/35241#issuecomment-5422094664" target="_blank" rel="noreferrer">Four-arm experiment</a></p>
                 <div class="table-scroll" tabindex="0" role="region" aria-labelledby="dp-ab-caption">
                   <table class="result-table">
-                    <caption data-i18n="dp-ab-scope" id="dp-ab-caption">8×B300 · DeepSeek-V4-Pro · TP8/DP8 · 60k input / 1 output · C16 · 160 requests</caption>
+                    <caption data-i18n="dp-ab-scope" id="dp-ab-caption">8 GPUs · DeepSeek-V4-Pro · TP8/DP8 · 60k input / 1 output · C16 · 160 requests</caption>
                     <thead><tr><th data-i18n="dp-ab-arm" scope="col">Configuration</th><th data-i18n="dp-ab-result" scope="col">Result</th><th data-i18n="dp-ab-tps" scope="col">Input tok/s</th></tr></thead>
                     <tbody>
                       <tr><th data-i18n="dp-ab-a1" scope="row">Original + generation health ON</th><td data-i18n="dp-ab-a1-outcome">2/8 LOW</td><td>68,403 / 82,883 <small>LOW</small></td></tr>
@@ -395,14 +395,14 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
                 <a class="inline-link" href="https://github.com/sgl-project/sglang/issues/35241" target="_blank" rel="noreferrer" data-i18n="dp-record-link">Full public investigation · #35241</a>
               </div>
             </details>
-          </div><div class="open-project-proof"><strong>30 / 30</strong><span>targeted CPU tests · rebased tree</span><strong>4 / 4</strong><span>B300 patched health-on repeats · tested workload</span></div>
+          </div><div class="open-project-proof"><strong>30 / 30</strong><span>targeted CPU tests · rebased tree</span><strong>4 / 4</strong><span>GPU patched health-on repeats · tested workload</span></div>
         </article>
 
         <article class="open-project" id="project-dspark-review">
           <div class="open-project-copy">
             <div class="open-project-index">03 · INVESTIGATION / REVIEW</div>
           <div class="project-title"><img class="project-logo" src="https://github.com/sgl-project.png?size=88" alt="SGLang"><h3><a href="https://github.com/sgl-project/sglang/issues/31023" target="_blank" rel="noreferrer">DSpark · Ragged verification and CUDA kernel correctness</a></h3></div>
-            <p>During DSpark SPS/compact verification testing on B300/TP8, I reported timing-sensitive CUDA Graph failures and separated cross-rank planning, capture ordering and a GPU planner race. Ragged inputs exposed a general shared-memory correctness bug, not a speculative decoding algorithm error. My technical review of <strong>PR #32467</strong> validated the final no-init variant: <strong>13,111/30,000 out-of-bounds plans → 0/30,000</strong>.</p>
+            <p>During DSpark SPS/compact verification testing on GPU/TP8, I reported timing-sensitive CUDA Graph failures and separated cross-rank planning, capture ordering and a GPU planner race. Ragged inputs exposed a general shared-memory correctness bug, not a speculative decoding algorithm error. My technical review of <strong>PR #32467</strong> validated the final no-init variant: <strong>13,111/30,000 out-of-bounds plans → 0/30,000</strong>.</p>
             <div style="margin-top:12px;font-size:14px"><a class="inline-link" href="/blog/2026/11/24/dspark-sps-runtime-correctness/" data-i18n="dspark-blog-link">Technical article · From SPS scheduling to CUDA kernel correctness ↗</a></div>
             <details class="work-detail" id="dspark-debug-case">
               <summary data-i18n="dspark-detail-title">Expand the investigation: original reports, isolation and regression coverage</summary>
@@ -412,7 +412,7 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
                 <p data-i18n="dspark-producer"><strong>3. Observe the bad index at the producer and test the proposed fix.</strong> A single-GPU reproducer called the real GPU-input planner and checked <code>max(valid ragged_id) &lt; sum(extend_lens)</code>. Redundant initialization of shared warp scratch could overwrite another warp's reduction, misclassifying ragged input as uniform. One bad plan reached index 383 for only 360 valid rows. I tested DarkSharpness’s no-init suggestion in the same session, with isolated JIT caches and 30,000 calls per variant. Under the existing 32-warp launch, each warp writes its slot before the existing post-reduction barrier.</p>
                 <div class="table-scroll" tabindex="0" role="region" aria-labelledby="dspark-abc-caption">
                   <table class="result-table">
-                    <caption data-i18n="dspark-abc-scope" id="dspark-abc-caption">Single-GPU planner regression · same B30Z session · one uniform and two ragged inputs</caption>
+                    <caption data-i18n="dspark-abc-scope" id="dspark-abc-caption">Single-GPU planner regression · same GPU session · one uniform and two ragged inputs</caption>
                     <thead><tr><th data-i18n="dspark-abc-variant" scope="col">Variant</th><th data-i18n="dspark-abc-oob" scope="col">Out-of-bounds plans</th></tr></thead>
                     <tbody>
                       <tr><th data-i18n="dspark-abc-a" scope="row">A · original initialization</th><td>13,111 / 30,000</td></tr>
@@ -421,7 +421,7 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
                     </tbody>
                   </table>
                 </div>
-                <p data-i18n="dspark-regression"><strong>4. Check sustained replay and ragged coverage separately.</strong> The disclosed v0.5.16 backport stack completed <strong>18,560/18,560</strong> decode-only requests across C64–C1024 with Graph replay observed. Natural traffic in that sweep produced uniform verify lengths. A separate forced-budget probe observed <strong>39/43 genuinely ragged scheduling blocks</strong>, with no GPU fault or budget violation in that window. The higher-concurrency follow-up up to C2560 measured admission pressure at a fixed MRR of 1024. <a class="inline-link" href="https://github.com/sgl-project/sglang/issues/34297#c8--2026-08-11-b300-decode-only-runtime-regression" target="_blank" rel="noreferrer">Runtime and coverage details</a></p>
+                <p data-i18n="dspark-regression"><strong>4. Check sustained replay and ragged coverage separately.</strong> The disclosed v0.5.16 backport stack completed <strong>18,560/18,560</strong> decode-only requests across C64–C1024 with Graph replay observed. Natural traffic in that sweep produced uniform verify lengths. A separate forced-budget probe observed <strong>39/43 genuinely ragged scheduling blocks</strong>, with no GPU fault or budget violation in that window. The higher-concurrency follow-up up to C2560 measured admission pressure at a fixed MRR of 1024. <a class="inline-link" href="https://github.com/sgl-project/sglang/issues/34297#c8--2026-08-11-GPU-decode-only-runtime-regression" target="_blank" rel="noreferrer">Runtime and coverage details</a></p>
                 <p data-i18n="dspark-attribution" class="boundary">I reported and reproduced the failures, contributed the controlled experiments and submitted the formal review. EanWang211123 authored the merged no-init fix in #32467. I tracked separate follow-ups for Breakable CUDA Graph ordering (<a class="inline-link" href="https://github.com/sgl-project/sglang/pull/34286" target="_blank" rel="noreferrer">#34286</a>) and P/D draft-input handoff coverage (<a class="inline-link" href="https://github.com/sgl-project/sglang/pull/34410" target="_blank" rel="noreferrer">#34410</a>).</p>
                 <div data-i18n="dspark-case-links"><a class="inline-link" href="https://github.com/sgl-project/sglang/issues/34297" target="_blank" rel="noreferrer">Investigation roadmap #34297</a> · <a class="inline-link" href="https://github.com/sgl-project/sglang/pull/32467#discussion_r3749014153" target="_blank" rel="noreferrer">My A/B/C evidence and technical analysis</a> · <a class="inline-link" href="https://github.com/sgl-project/sglang/pull/32467#pullrequestreview-4896206171" target="_blank" rel="noreferrer">My submitted GitHub Review</a> · <a class="inline-link" href="https://github.com/sgl-project/sglang/pull/32467" target="_blank" rel="noreferrer">Merged fix #32467</a></div>
               </div>
@@ -434,23 +434,23 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
           <div class="open-project-copy">
             <div class="open-project-index">04 · KV STATE</div>
           <div class="project-title"><img class="project-logo" src="https://github.com/sgl-project.png?size=88" alt="SGLang"><h3><a href="https://github.com/sgl-project/sglang/issues/38645" target="_blank" rel="noreferrer">DCP cache recovery: diagnosis to collaborative upstream fix</a></h3></div>
-            <p>Reported <strong>Issue #38645</strong>, localized the logical-to-physical KV index mismatch in DCP retraction backup/restore, and implemented and validated draft fix <strong>#38790</strong>. Unpatched DCP8 failed at its first retraction; my patched B300 run completed <strong>2,048/2,048 requests with eight retractions</strong>. Maintainer kpham-sgl integrated the fix through a shared DCP layout helper, added compatibility and runtime checks, and merged <strong>#39487</strong>; I closed my superseded draft.</p>
-            <details class="work-detail"><summary data-i18n="dcp-detail-title">My repair and the maintainer’s integration</summary><div class="detail-body"><p data-i18n="dcp-detail-copy">My implementation and six CPU tests covered rank ownership, local-row mapping, and restoration into newly allocated KV locations; four KDA/Mamba GPU regressions checked the separate recurrent-state path. The maintainer reused a shared layout helper, handled already-resolved physical indices and partial-page prefixes, and added B200 forced-retraction and logprob checks. My B300 evidence validates the documented local patch stack.</p><a class="inline-link" href="https://github.com/sgl-project/sglang/pull/38790" target="_blank" rel="noreferrer" data-i18n="dcp-draft-link">My validated draft · #38790</a> · <a class="inline-link" href="https://github.com/sgl-project/sglang/pull/39487" target="_blank" rel="noreferrer" data-i18n="dcp-merged-link">Maintainer integration · merged #39487</a></div></details>
+            <p>Reported <strong>Issue #38645</strong>, localized the logical-to-physical KV index mismatch in DCP retraction backup/restore, and implemented and validated draft fix <strong>#38790</strong>. Unpatched DCP8 failed at its first retraction; my patched GPU run completed <strong>2,048/2,048 requests with eight retractions</strong>. Maintainer kpham-sgl integrated the fix through a shared DCP layout helper, added compatibility and runtime checks, and merged <strong>#39487</strong>; I closed my superseded draft.</p>
+            <details class="work-detail"><summary data-i18n="dcp-detail-title">My repair and the maintainer’s integration</summary><div class="detail-body"><p data-i18n="dcp-detail-copy">My implementation and six CPU tests covered rank ownership, local-row mapping, and restoration into newly allocated KV locations; four KDA/Mamba GPU regressions checked the separate recurrent-state path. The maintainer reused a shared layout helper, handled already-resolved physical indices and partial-page prefixes, and added GPU forced-retraction and logprob checks. My GPU evidence validates the documented local patch stack.</p><a class="inline-link" href="https://github.com/sgl-project/sglang/pull/38790" target="_blank" rel="noreferrer" data-i18n="dcp-draft-link">My validated draft · #38790</a> · <a class="inline-link" href="https://github.com/sgl-project/sglang/pull/39487" target="_blank" rel="noreferrer" data-i18n="dcp-merged-link">Maintainer integration · merged #39487</a></div></details>
           </div>
           <div class="open-project-proof"><strong>2,048 / 2,048</strong><span>v0.5.17 patched requests · 8 real retractions</span><strong>6 / 6</strong><span>CPU correctness tests</span></div>
         </article>
 
-        <article class="open-project" id="gb300-dcp">
+        <article class="open-project" id="gpu-dcp">
           <div class="open-project-copy">
             <div class="open-project-index" data-i18n="gb-index">05 · DISTRIBUTED COMMUNICATION</div>
-          <div class="project-title"><img class="project-logo" src="https://github.com/sgl-project.png?size=88" alt="SGLang"><h3><a href="https://github.com/sgl-project/sglang/issues/45367" target="_blank" rel="noreferrer" data-i18n="gb-title">GB300 DCP: corrupted Decode outputs and the upstream NCCL guard</a></h3></div>
-            <p data-i18n="gb-copy">I reproduced degenerate Kimi-K3 outputs in graph-captured DCP <code>a2a</code> on two-node GB300. Disabling NCCL Graph Registration reduced degenerate outputs from <strong>12/12 to 0/12</strong> in the local probe. Upstream <a class="inline-link" href="https://github.com/sgl-project/sglang/pull/43216" target="_blank" rel="noreferrer">#43216</a>, authored by <strong>zhihengy</strong>, introduced a broader default guard that covers this configuration.</p>
-            <details class="work-detail" id="gb300-dcp-closure">
+          <div class="project-title"><img class="project-logo" src="https://github.com/sgl-project.png?size=88" alt="SGLang"><h3><a href="https://github.com/sgl-project/sglang/issues/45367" target="_blank" rel="noreferrer" data-i18n="gb-title">GPU DCP: corrupted Decode outputs and the upstream NCCL guard</a></h3></div>
+            <p data-i18n="gb-copy">I reproduced degenerate Kimi-K3 outputs in graph-captured DCP <code>a2a</code> on two-node GPU. Disabling NCCL Graph Registration reduced degenerate outputs from <strong>12/12 to 0/12</strong> in the local probe. Upstream <a class="inline-link" href="https://github.com/sgl-project/sglang/pull/43216" target="_blank" rel="noreferrer">#43216</a>, authored by <strong>zhihengy</strong>, introduced a broader default guard that covers this configuration.</p>
+            <details class="work-detail" id="gpu-dcp-closure">
               <summary data-i18n="gb-summary">Expand the investigation: local A/B, upstream guard and closure</summary>
               <div class="detail-body">
                 <p data-i18n="gb-detail"><strong>Local diagnosis and alternatives.</strong> In the original TP8/DCP8 2×2 probe, only registration ON with temporary exchange buffers produced degenerate outputs. The startup guard in <a class="inline-link" href="https://github.com/sgl-project/sglang/pull/45371" target="_blank" rel="noreferrer">#45371</a> also completed <strong>640/640</strong> requests in a separate local C128 run. Persistent buffers (<a class="inline-link" href="https://github.com/sgl-project/sglang/pull/45824" target="_blank" rel="noreferrer">#45824</a>) passed an early smoke test, but the no-guard configuration later produced <strong>0/10 valid answers under load</strong> in a separate TP8/attention-DP2/DCP4 deployment. I withdrew the apparent speedups and closed that proposal unmerged.</p>
-                <p data-i18n="gb-upstream"><strong>Upstream resolution.</strong> <a class="inline-link" href="https://github.com/sgl-project/sglang/pull/43216" target="_blank" rel="noreferrer">#43216</a> was merged on 22 October 2026. When a deployment spans multiple TP, EP or DP ranks and any CUDA Graph phase is enabled, it defaults <code>NCCL_GRAPH_REGISTER</code> to <code>0</code>, preserving explicit overrides. The original graph-enabled GB300 DCP <code>a2a</code> configuration meets those conditions, so I closed the narrower <a class="inline-link" href="https://github.com/sgl-project/sglang/pull/45371" target="_blank" rel="noreferrer">#45371</a> unmerged and marked <a class="inline-link" href="https://github.com/sgl-project/sglang/issues/45367#issuecomment-6704556147" target="_blank" rel="noreferrer">Issue #45367</a> completed.</p>
-                <p data-i18n="gb-boundary" class="boundary">Closure is based on source-level coverage of the original configuration and the earlier local experiments. A matched GB300 end-to-end rerun on current main remains outstanding, and the precise NCCL replay-time mechanism remains unconfirmed.</p>
+                <p data-i18n="gb-upstream"><strong>Upstream resolution.</strong> <a class="inline-link" href="https://github.com/sgl-project/sglang/pull/43216" target="_blank" rel="noreferrer">#43216</a> was merged on 22 October 2026. When a deployment spans multiple TP, EP or DP ranks and any CUDA Graph phase is enabled, it defaults <code>NCCL_GRAPH_REGISTER</code> to <code>0</code>, preserving explicit overrides. The original graph-enabled GPU DCP <code>a2a</code> configuration meets those conditions, so I closed the narrower <a class="inline-link" href="https://github.com/sgl-project/sglang/pull/45371" target="_blank" rel="noreferrer">#45371</a> unmerged and marked <a class="inline-link" href="https://github.com/sgl-project/sglang/issues/45367#issuecomment-6704556147" target="_blank" rel="noreferrer">Issue #45367</a> completed.</p>
+                <p data-i18n="gb-boundary" class="boundary">Closure is based on source-level coverage of the original configuration and the earlier local experiments. A matched GPU end-to-end rerun on current main remains outstanding, and the precise NCCL replay-time mechanism remains unconfirmed.</p>
               </div>
             </details>
           </div>
@@ -512,7 +512,7 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
         </div>
         <article class="lab-note phase-note" id="long-context-results">
           <div class="note-heading"><span class="note-number">01</span><h3 data-i18n="phase-title">Long-context serving benchmarks</h3></div>
-          <p data-i18n="phase-intro">Benchmarked long-context Prefill and Decode on B300 and GB300, using throughput and latency to guide parallelism and deployment choices.</p>
+          <p data-i18n="phase-intro">Benchmarked long-context Prefill and Decode on NVIDIA GPU platforms, using throughput and latency to guide parallelism and deployment choices.</p>
           <details class="work-detail phase-benchmarks">
             <summary data-i18n="phase-summary">View selected benchmark work</summary>
             <div class="detail-body">
@@ -539,21 +539,21 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
           </article>
           <article class="lab-note">
             <div class="note-heading"><span class="note-number">03</span><h3 data-i18n="parallel-title">Parallelism is a workload decision</h3></div>
-            <p data-i18n="parallel-copy">Compared TP8/DP8 and TP8/CP8 for DeepSeek-V4-Pro, and TP8/EP8/MegaMoE and PP8 for Kimi K3. A separate GB300 CP8 V4-Pro Prefill configuration measured median TTFT of <strong>0.666 s at 60k</strong> and <strong>1.516 s at 128k</strong> input, with one output token.</p>
+            <p data-i18n="parallel-copy">Compared TP8/DP8 and TP8/CP8 for DeepSeek-V4-Pro, and TP8/EP8/MegaMoE and PP8 for Kimi K3. A separate GPU CP8 V4-Pro Prefill configuration measured median TTFT of <strong>0.666 s at 60k</strong> and <strong>1.516 s at 128k</strong> input, with one output token.</p>
             <p class="boundary" data-i18n="parallel-boundary">Select hardware and parallel layout against the target workload and SLO. Compare throughput, TTFT/TPOT and resource use at the qualifying operating point.</p>
           </article>
         </div>
         <details class="section-detail"><summary data-i18n="more-performance">Profiling, EPLB and reproducible environments</summary><div class="disclosure-content"><article class="lab-note" id="eplb-investigation">
           <div class="note-heading"><span class="note-number">04</span><h3 data-i18n="eplb-title">EPLB: measure balance, then test throughput</h3></div>
-          <p data-i18n="eplb-copy">Separated logical expert popularity, physical placement, replica dispatch, padding and kernel time. Earlier V4-Pro B300 work motivated a follow-up on real-token V4.1-Flash 64K/C32 Prefill workloads.</p>
+          <p data-i18n="eplb-copy">Separated logical expert popularity, physical placement, replica dispatch, padding and kernel time. Earlier V4-Pro GPU work motivated a follow-up on real-token V4.1-Flash 64K/C32 Prefill workloads.</p>
           <p class="boundary" data-i18n="eplb-result">In the reported V4.1-Flash comparison, frozen placement lowered rank-count CV from <strong>0.149 to 0.047</strong> and average MegaMoE duration from <strong>7.512 to 7.180 ms</strong>. Input throughput rose <strong>0.95%</strong>, compared with <strong>1.01%</strong> for the synthetic balanced-routing diagnostic.</p>
           <details class="work-detail"><summary data-i18n="eplb-summary">Routing diagnostics and recorder validation</summary><div class="detail-body"><p data-i18n="eplb-detail">The uniform-routing arm changes logical expert selection and serves as a performance diagnostic. The RFC records its measurement boundaries. Separately, <a class="inline-link" href="https://github.com/sgl-project/sglang/pull/48404" target="_blank" rel="noreferrer">#48404</a> rejects incompatible recorder modes at startup after an online rebalance crash was reproduced.</p><a class="inline-link" href="https://github.com/sgl-project/sglang/issues/44697" target="_blank" rel="noreferrer" data-i18n="eplb-rfc-link">My SGLang profiling RFC · #44697</a> · <a class="inline-link" href="https://github.com/deepseek-ai/EPLB/issues/29" target="_blank" rel="noreferrer" data-i18n="eplb-question-link">My DeepSeek EPLB discussion · #29</a></div></details>
         </article>
         <article class="lab-note" id="component-analysis">
           <div class="note-heading"><span class="note-number">05</span><h3 data-i18n="component-title">Microbenchmarks and runtime profiling</h3></div>
           <p data-i18n="component-copy">Used a MegaMoE microbenchmark as a component reference for the serving trace. A 32K-chunk microbenchmark measured about <strong>5.6 ms</strong>. In a separate V4.1-Flash real-input Prefill trace, mean main MegaMoE kernel times were <strong>6.9–7.5 ms</strong> across ranks. Used nsys to follow execution and communication, and ncu to examine selected kernels.</p>
-          <p data-i18n="fusion-copy">Merged <a class="inline-link" href="https://github.com/sgl-project/sglang/pull/43786" target="_blank" rel="noreferrer">#43786</a> fuses inverse RoPE into CUDA UE8M0 FP8 activation quantization, preserving BF16 rounding and packed scales. Upstream B200 kernel tests passed <strong>7/7</strong>, including numerical equivalence and CUDA Graph replay with updated inputs.</p>
-          <p class="boundary" data-i18n="component-boundary">The microbenchmark and serving trace have different execution boundaries. The trace includes internal waits, so the gap guides attribution. The historical B300 fusion backport measured +1.61% Prefill throughput. Full-model performance of the final upstream implementation remains unmeasured.</p>
+          <p data-i18n="fusion-copy">Merged <a class="inline-link" href="https://github.com/sgl-project/sglang/pull/43786" target="_blank" rel="noreferrer">#43786</a> fuses inverse RoPE into CUDA UE8M0 FP8 activation quantization, preserving BF16 rounding and packed scales. Upstream GPU kernel tests passed <strong>7/7</strong>, including numerical equivalence and CUDA Graph replay with updated inputs.</p>
+          <p class="boundary" data-i18n="component-boundary">The microbenchmark and serving trace have different execution boundaries. The trace includes internal waits, so the gap guides attribution. The historical GPU fusion backport measured +1.61% Prefill throughput. Full-model performance of the final upstream implementation remains unmeasured.</p>
         </article>
         <article class="lab-note" id="benchmark-engineering">
           <div class="note-heading"><span class="note-number">06</span><h3 data-i18n="env-title">Reproducible benchmark environments</h3></div>
@@ -575,15 +575,15 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
           <h3 data-i18n="omni-title">MiniCPM-o 4.5 · Full-duplex inference</h3></div>
           <a href="https://github.com/Phoenix3334/minicpmo45-ascend" target="_blank" rel="noopener noreferrer" class="mini-feature-link" data-i18n="omni-project-link">Project repository</a>
         </div>
-        <p class="mini-feature-intro" data-i18n="omni-intro">Using the OpenBMB MiniCPM-o model, this project connects DSpark draft training on NVIDIA B300 with llama.cpp-omni deployment and runtime optimization on Huawei Ascend 910C.</p>
+        <p class="mini-feature-intro" data-i18n="omni-intro">Using the OpenBMB MiniCPM-o model, this project connects DSpark draft training on NVIDIA GPU with llama.cpp-omni deployment and runtime optimization on Huawei Ascend 910C.</p>
         <p style="margin:10px 0;font-size:14px"><a class="inline-link" href="/blog/2026/12/01/minicpm-omni-multimodal-serving/" data-i18n="omni-blog-link">Technical article · From Encoder to Omni-Flow: multimodal serving ↗</a></p>
         <div class="mini-feature-result">
           <strong data-i18n="omni-result">Core RTF 0.6754 → 0.4829 (−28.5%)</strong>
           <p data-i18n="omni-result-note">Paired 120 s full-duplex test; 4/4 accuracy checks passed. Standalone speculative speedups were measured separately; the final duplex path ran without speculation.</p>
         </div>
       <details class="section-detail"><summary data-i18n="omni-details">Training, deployment and runtime details</summary><div class="disclosure-content"><div class="mini-feature-stages">
-          <div><span data-i18n="omni-step1-title">01 · TRAIN / B300</span>
-          <p data-i18n="omni-step1-copy">Trained a 5-layer DSpark draft on 8×B300 (DP8) with DeepSpec; fixed-set mean acceptance length increased from 3.49 to 3.86.</p></div>
+          <div><span data-i18n="omni-step1-title">01 · TRAIN / GPU</span>
+          <p data-i18n="omni-step1-copy">Trained a 5-layer DSpark draft on 8 GPUs (DP8) with DeepSpec; fixed-set mean acceptance length increased from 3.49 to 3.86.</p></div>
           <div><span data-i18n="omni-step2-title">02 · DEPLOY / ASCEND</span>
           <p data-i18n="omni-step2-copy">Converted to mixed-precision GGUF, integrated with llama.cpp-omni / ggml-CANN on Ascend 910C, and checked KV position and streaming-state alignment.</p></div>
           <div><span data-i18n="omni-step3-title">03 · OPTIMIZE / RUNTIME</span>
@@ -1023,10 +1023,10 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
   "[data-i18n=\"pp-copy\"]": "Kimi-K3 异步 PP Decode 加深队列后出现连续 token 0。我定位到 Forward Stream 尚未读取接收张量，显存就被下一轮接收提前复用。修复生命周期后，depth 2、3 的异常请求数分别从 <strong>51/192、98/192 降到 0/192</strong>。<strong>PR #47614 已于 2026 年 11 月 2 日合入。</strong>",
   "[data-i18n=\"pp-detail-title\"]": "排障过程与验证证据",
   "[data-i18n=\"pp-detail-copy\"]": "<strong>1. 从可疑的吞吐增长转向正确性检查。</strong> 异步 PP 加深队列后，表面吞吐变高，却有大量 Kimi-K3 请求持续输出 token 0。PP2 × TP4 的测试中，depth 1 未见异常，升到 2 或 3 就能复现。每次 launch 后加同步也能压住问题，排查因此转向排队中的 GPU 工作与张量生命周期。",
-  "[data-i18n=\"pp-boundary\"]": "表格是单机 B300、fake transfer 条件下的正确性对照。各轮补丁版本与独立通信 Stream 的后续验证见 PR，输出损坏的轮次用于复现故障。",
+  "[data-i18n=\"pp-boundary\"]": "表格是单机 GPU、fake transfer 条件下的正确性对照。各轮补丁版本与独立通信 Stream 的后续验证见 PR，输出损坏的轮次用于复现故障。",
   "[data-i18n=\"pp-issue\"]": "<a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/issues/47613\" target=\"_blank\" rel=\"noreferrer\">原始排查记录 · #47613</a> · <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/47614\" target=\"_blank\" rel=\"noreferrer\">已合入修复与验证 · #47614</a>",
   "[data-i18n=\"pp-merged\"]": "本人编写 · 已合入 · 2026-11-02",
-  "[data-i18n=\"pp-probe\"]": "异常请求数 / 192 · PP2 depth 2、3 · 指定 B300 测试栈",
+  "[data-i18n=\"pp-probe\"]": "异常请求数 / 192 · PP2 depth 2、3 · 指定 GPU 测试栈",
   "[data-i18n=\"status-pr-47614\"]": "本人修复 · 已合入 · 2026-11-02",
   "[data-i18n=\"title-pr-47614\"]": "为接收的 PP tensor 记录 forward stream",
   "[data-i18n=\"status-review-32183\"]": "正式 COMMENTED Review · PR 开放中",
@@ -1041,7 +1041,7 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
   "[data-i18n=\"group-investigation\"]": "故障调查、RFC 与支持记录",
   "[data-i18n=\"records-date\"]": "PR 状态核实于 2026 年 11 月 8 日。<a class=\"inline-link\" href=\"https://github.com/Phoenix3334/Phoenix3334.github.io/blob/main/SGLANG_CONTRIBUTIONS.md\" target=\"_blank\" rel=\"noreferrer\">完整贡献索引</a>",
   "[data-i18n=\"eplb-title\"]": "EPLB：先测负载均衡，再验证吞吐收益",
-  "[data-i18n=\"eplb-copy\"]": "区分逻辑专家热度、物理放置、副本分发、分块填充与 kernel 耗时。早期 V4-Pro B300 实验之后，进一步用 V4.1-Flash 真实 64K/C32 Prefill 负载复测。",
+  "[data-i18n=\"eplb-copy\"]": "区分逻辑专家热度、物理放置、副本分发、分块填充与 kernel 耗时。早期 V4-Pro GPU 实验之后，进一步用 V4.1-Flash 真实 64K/C32 Prefill 负载复测。",
   "[data-i18n=\"eplb-result\"]": "V4.1-Flash 对照中，冻结布局使卡间 CV 从 <strong>0.149 降至 0.047</strong>，MegaMoE 平均耗时由 <strong>7.512 降至 7.180 ms</strong>。输入吞吐提升 <strong>0.95%</strong>，模拟均衡路由参照为 <strong>1.01%</strong>。",
   "[data-i18n=\"eplb-summary\"]": "路由性能诊断与 recorder 校验",
   "[data-i18n=\"eplb-detail\"]": "均匀路由对照改变逻辑专家选择，用于性能诊断，测量边界见 RFC。另外，复现在线重排触发的 scheduler 崩溃后，通过 <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/48404\" target=\"_blank\" rel=\"noreferrer\">#48404</a> 将不兼容 recorder 模式的检查前移到启动阶段。",
@@ -1055,7 +1055,7 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
   "[data-i18n=\"dp-detail-copy\"]": "<strong>1. 区分调度供给与 GPU 执行。</strong> 相同长 Prefill 配置反复跑出 GOOD 和 LOW。早期因各 rank 进度拉开、Delayer 持续 mixed/delay，先排查 DP Attention、chunk 大小和 Delayer。回移 Delayer 准入顺序补丁后两种状态仍出现，调查转向两个方向：落后 rank 收到的活更少，还是收到同样的活但 GPU 执行更慢。<a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/issues/35241#issuecomment-5342316838\" target=\"_blank\" rel=\"noreferrer\">回移补丁对照</a>",
   "[data-i18n=\"dp-record-link\"]": "完整公开排查记录 · #35241",
   "[data-i18n=\"dcp-detail-title\"]": "我的修复与维护者的最终整合",
-  "[data-i18n=\"dcp-detail-copy\"]": "本人实现和 6 项 CPU 测试覆盖 rank 所有权、本地行映射及新分配 KV 位置上的恢复，4 项 KDA/Mamba GPU 回归检查独立循环状态路径。维护者复用共享 layout 工具，处理已解析物理索引和非完整页前缀，并补充 B200 强制回退及 logprob 检查。本人 B300 证据对应披露的本地补丁组合栈。",
+  "[data-i18n=\"dcp-detail-copy\"]": "本人实现和 6 项 CPU 测试覆盖 rank 所有权、本地行映射及新分配 KV 位置上的恢复，4 项 KDA/Mamba GPU 回归检查独立循环状态路径。维护者复用共享 layout 工具，处理已解析物理索引和非完整页前缀，并补充 GPU 强制回退及 logprob 检查。本人 GPU 证据对应披露的本地补丁组合栈。",
   "[data-i18n=\"dcp-draft-link\"]": "本人已验证草稿 · #38790",
   "[data-i18n=\"dcp-merged-link\"]": "维护者整合 · 已合并 #39487",
   "[data-i18n=\"dspark-detail-title\"]": "展开排障复盘 · 原始报告、因果隔离与回归覆盖",
@@ -1084,26 +1084,26 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
   "[data-i18n=\"capacity-copy\"]": "扩展基于 InferFlux 的容量模型，由工作负载、计算/带宽上限、缓存显存、并行布局及效率先验缩小测试范围；针对 Kimi K3 分析 DCP、KV/SSM 状态池的容量与回退边界。",
   "[data-i18n=\"capacity-boundary\"]": "输出是容量估计，不是吞吐保证。预测与实测的差距用于确定内存、通信、batching 或运行时调查的优先级。",
   "[data-i18n=\"parallel-title\"]": "并行方式取决于负载",
-  "[data-i18n=\"parallel-copy\"]": "DeepSeek-V4-Pro 对照 TP8/DP8 与 TP8/CP8，Kimi K3 对照 TP8/EP8/MegaMoE 与 PP8。V4-Pro 在 GB300 独立 CP8 Prefill 配置下，60k、128k 输入（均输出 1 token）的 median TTFT 分别为 <strong>0.666 s、1.516 s</strong>。",
+  "[data-i18n=\"parallel-copy\"]": "DeepSeek-V4-Pro 对照 TP8/DP8 与 TP8/CP8，Kimi K3 对照 TP8/EP8/MegaMoE 与 PP8。V4-Pro 在 GPU 独立 CP8 Prefill 配置下，60k、128k 输入（均输出 1 token）的 median TTFT 分别为 <strong>0.666 s、1.516 s</strong>。",
   "[data-i18n=\"parallel-boundary\"]": "按目标负载与 SLO 选择硬件和并行配置，在合格工作点对照吞吐、TTFT/TPOT 与资源占用。",
   "[data-i18n=\"status-35721\"]": "本人修复 PR · 已合并 · v0.5.22",
   "[data-i18n=\"status-34410\"]": "本人回归测试 · 开放",
   "[data-i18n=\"status-34286\"]": "本人修复 PR · 开放",
   "#project-dp-health .open-project-proof span:nth-of-type(1)": "指定 CPU 测试 · rebase 后版本",
-  "#project-dp-health .open-project-proof span:nth-of-type(2)": "B300 patched health-on 重复实验 · 指定负载",
+  "#project-dp-health .open-project-proof span:nth-of-type(2)": "GPU patched health-on 重复实验 · 指定负载",
   "#project-dcp-recovery .open-project-proof span:nth-of-type(1)": "v0.5.17 修复组请求 · 8 次真实 retract",
   "#project-dcp-recovery .open-project-proof span:nth-of-type(2)": "CPU 正确性测试",
   "#project-dspark-review .open-project-proof span:nth-of-type(1)": "技术评审 · kernel 修复已合并",
   "#project-dspark-review .open-project-proof span:nth-of-type(2)": "越界计划 · A/B/C 每组 30,000 次调用",
-  "#project-dp-health .open-project-copy > p": "DeepSeek-V4-Pro 八卡 B300 的 Prefill 压测间歇性掉速。我沿请求链路定位到生成式探活在 scheduler 准入前已改写 DPC 共享用户路由状态。隔离探活分发后，保留探活的 4 轮均达到 <strong>94.56–94.70k input tok/s</strong>。<strong>PR #35721</strong> 已随 <a href=\"https://github.com/sgl-project/sglang/releases/tag/v0.5.22\" target=\"_blank\" rel=\"noreferrer\">v0.5.22</a> 发布。",
+  "#project-dp-health .open-project-copy > p": "DeepSeek-V4-Pro 八卡 GPU 的 Prefill 压测间歇性掉速。我沿请求链路定位到生成式探活在 scheduler 准入前已改写 DPC 共享用户路由状态。隔离探活分发后，保留探活的 4 轮均达到 <strong>94.56–94.70k input tok/s</strong>。<strong>PR #35721</strong> 已随 <a href=\"https://github.com/sgl-project/sglang/releases/tag/v0.5.22\" target=\"_blank\" rel=\"noreferrer\">v0.5.22</a> 发布。",
   "#project-dcp-recovery .open-project-index": "04 · KV 状态",
   "#project-dcp-recovery h3 a": "DCP 缓存回退：从根因定位到协作合并",
-  "#project-dcp-recovery .open-project-copy > p": "报告<strong>Issue #38645</strong>，定位 DCP 回退备份/恢复中的逻辑与物理 KV 索引混用，并实现、验证草稿修复<strong>#38790</strong>。未修复 DCP8 首次回退即崩溃；本人 B300 修复组经<strong>8 次回退完成 2,048/2,048 请求</strong>。维护者 kpham-sgl 通过共享 DCP layout 工具整合方案、补齐兼容性和验证，最终合并<strong>#39487</strong>；本人随后关闭被取代的草稿。",
+  "#project-dcp-recovery .open-project-copy > p": "报告<strong>Issue #38645</strong>，定位 DCP 回退备份/恢复中的逻辑与物理 KV 索引混用，并实现、验证草稿修复<strong>#38790</strong>。未修复 DCP8 首次回退即崩溃；本人 GPU 修复组经<strong>8 次回退完成 2,048/2,048 请求</strong>。维护者 kpham-sgl 通过共享 DCP layout 工具整合方案、补齐兼容性和验证，最终合并<strong>#39487</strong>；本人随后关闭被取代的草稿。",
   "#project-dspark-review .open-project-index": "03 · 故障调查 / 技术评审",
   "#project-dspark-review h3 a": "DSpark · Ragged 验证与 CUDA Kernel 正确性",
   "[data-i18n=\"dspark-blog-link\"]": "专题博客 · 从 SPS 调度到 CUDA Kernel 正确性 ↗",
   "[data-i18n=\"omni-blog-link\"]": "专题博客 · 从 Encoder 到 Omni-Flow：多模态推理系统 ↗",
-  "#project-dspark-review .open-project-copy > p": "在 B300/TP8 的 DSpark SPS/Compact 压测中，我报告了时序敏感的 CUDA Graph 故障，分离跨 Rank 计划一致性、Capture 初始化顺序与 GPU planner 竞态。Ragged 输入暴露的是通用共享内存正确性缺陷，而非投机解码算法错误。在 <strong>PR #32467</strong> 的技术评审中，我验证了最终 no-init 方案：<strong>13,111/30,000 个越界 plan 降至 0/30,000</strong>。",
+  "#project-dspark-review .open-project-copy > p": "在 GPU/TP8 的 DSpark SPS/Compact 压测中，我报告了时序敏感的 CUDA Graph 故障，分离跨 Rank 计划一致性、Capture 初始化顺序与 GPU planner 竞态。Ragged 输入暴露的是通用共享内存正确性缺陷，而非投机解码算法错误。在 <strong>PR #32467</strong> 的技术评审中，我验证了最终 no-init 方案：<strong>13,111/30,000 个越界 plan 降至 0/30,000</strong>。",
   ".group-label": "部分上游记录 · 贡献与证据索引",
   ".evidence-main h3": "复现、隔离、验证、上游",
   ".evidence-main p": "框架会变，但研究方法不应变。公开 issue、PR、回归与 RFC 构成可复现证据链，用来区分症状、因果机制、修复和验证。",
@@ -1113,14 +1113,14 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
   ".method div:nth-child(4) strong": "上游",
   "[data-i18n=\"component-title\"]": "组件 microbench 与服务侧 Profiling",
   "[data-i18n=\"component-copy\"]": "用 MegaMoE microbench 建立组件参考。32K chunk 单测约 <strong>5.6 ms</strong>，另一次 V4.1-Flash 真实输入单压 P 中，各 rank 主 MegaMoE kernel 平均耗时约 <strong>6.9–7.5 ms</strong>。用 nsys 看执行与通信时间线，用 ncu 下钻选定 kernel。",
-  "[data-i18n=\"fusion-copy\"]": "已合入的 <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/43786\" target=\"_blank\" rel=\"noreferrer\">#43786</a> 将 inverse RoPE 融入 CUDA UE8M0 FP8 激活量化，保留 BF16 舍入与 packed scale。上游 B200 kernel 测试 <strong>7/7 通过</strong>，覆盖数值等价与更新输入后的 CUDA Graph 回放。",
-  "[data-i18n=\"component-boundary\"]": "组件单测与服务 trace 的执行边界不同。trace 含 kernel 内部等待，差值用于指导归因。历史 B300 融合回移版本测得 Prefill 吞吐 +1.61%，最终上游实现的整模型性能尚待复测。",
+  "[data-i18n=\"fusion-copy\"]": "已合入的 <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/43786\" target=\"_blank\" rel=\"noreferrer\">#43786</a> 将 inverse RoPE 融入 CUDA UE8M0 FP8 激活量化，保留 BF16 舍入与 packed scale。上游 GPU kernel 测试 <strong>7/7 通过</strong>，覆盖数值等价与更新输入后的 CUDA Graph 回放。",
+  "[data-i18n=\"component-boundary\"]": "组件单测与服务 trace 的执行边界不同。trace 含 kernel 内部等待，差值用于指导归因。历史 GPU 融合回移版本测得 Prefill 吞吐 +1.61%，最终上游实现的整模型性能尚待复测。",
   "[data-i18n=\"gb-index\"]": "05 · 分布式通信",
-  "[data-i18n=\"gb-title\"]": "GB300 DCP：Decode 输出异常定位与上游 NCCL 通用保护",
-  "[data-i18n=\"gb-copy\"]": "我在双机 GB300 上复现了 Kimi-K3 的 DCP <code>a2a</code> 图回放输出退化。关闭 NCCL Graph Registration 后，本地探针的异常输出从 <strong>12/12 降到 0/12</strong>。上游由 <strong>zhihengy</strong> 编写并合入的 <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/43216\" target=\"_blank\" rel=\"noreferrer\">#43216</a> 提供了覆盖该配置的通用默认保护。",
+  "[data-i18n=\"gb-title\"]": "GPU DCP：Decode 输出异常定位与上游 NCCL 通用保护",
+  "[data-i18n=\"gb-copy\"]": "我在双机 GPU 上复现了 Kimi-K3 的 DCP <code>a2a</code> 图回放输出退化。关闭 NCCL Graph Registration 后，本地探针的异常输出从 <strong>12/12 降到 0/12</strong>。上游由 <strong>zhihengy</strong> 编写并合入的 <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/43216\" target=\"_blank\" rel=\"noreferrer\">#43216</a> 提供了覆盖该配置的通用默认保护。",
   "[data-i18n=\"gb-summary\"]": "展开结案复盘 · 本地对照、上游保护与验证边界",
   "[data-i18n=\"gb-detail\"]": "<strong>本地定位与两种方案。</strong> 原始 TP8/DCP8 的 2×2 对照中，只有注册开启且使用临时交换缓冲区时出现输出退化。<a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/45371\" target=\"_blank\" rel=\"noreferrer\">#45371</a> 的启动保护另在本地 C128 压测中完成 <strong>640/640</strong> 请求。持久缓冲区方案 <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/45824\" target=\"_blank\" rel=\"noreferrer\">#45824</a> 通过了早期冒烟，但另一组 TP8/Attention-DP2/DCP4 部署在无保护、高负载时只有 <strong>0/10</strong> 条有效答案。我撤回早期提速结论并关闭该提案。",
-  "[data-i18n=\"gb-boundary\"]": "结案依据是上游代码覆盖原配置，加上此前的本地对照实验。当前 main 上的同条件 GB300 端到端复测仍待完成，NCCL 回放时的具体底层机制也尚未确认。",
+  "[data-i18n=\"gb-boundary\"]": "结案依据是上游代码覆盖原配置，加上此前的本地对照实验。当前 main 上的同条件 GPU 端到端复测仍待完成，NCCL 回放时的具体底层机制也尚未确认。",
   "[data-i18n=\"gb-probe\"]": "退化输出数 · 本地注册开关对照",
   "[data-i18n=\"gb-tests\"]": "上游通用默认保护 · 已合入",
   "[data-i18n=\"nav-sglang\"]": "SGLang",
@@ -1265,7 +1265,7 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
   "[data-i18n=\"portrait-caption\"]": "郭飞鸿 · Feihong Guo<br>郑州大学",
   "[data-i18n=\"sglang-kicker\"]": "百度智能云 · 运行时工程",
   "[data-i18n=\"sglang-title\"]": "可靠的大模型推理",
-  "[data-i18n=\"sglang-intro\"]": "在 B300 / GB300 上沿请求路由、异步执行与显存生命周期定位故障，将经过验证的修复提交到 SGLang 上游。",
+  "[data-i18n=\"sglang-intro\"]": "在 NVIDIA GPU platforms 上沿请求路由、异步执行与显存生命周期定位故障，将经过验证的修复提交到 SGLang 上游。",
   "[data-i18n=\"sglang-release-proof\"]": "<strong>SGLang 开源贡献者</strong> · <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/commits?author=Phoenix3334\" target=\"_blank\" rel=\"noreferrer\">上游 Commit 记录</a>",
   "[data-i18n=\"all-records\"]": "展开公开 PR、Review 与故障调查索引",
   "[data-i18n=\"huawei-kicker\"]": "华为昇腾与鲲鹏 · 异构计算",
@@ -1273,9 +1273,9 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
   "[data-i18n=\"huawei-intro\"]": "覆盖昇腾 910B / 910C 推理、算子集成及鲲鹏 CPU 调优，以完整工作负载检验优化结果。",
   "[data-i18n=\"omni-label\"]": "昇腾 910C · 跨平台推理项目",
   "[data-i18n=\"omni-project-link\"]": "查看项目仓库",
-  "[data-i18n=\"omni-intro\"]": "基于 OpenBMB MiniCPM-o 4.5，将 NVIDIA B300 上的 DSpark 草稿训练，与华为昇腾 910C 上的 llama.cpp-omni / ggml-CANN 部署及全双工运行时优化串联起来。",
-  "[data-i18n=\"omni-step1-title\"]": "01 · B300 / 草稿训练",
-  "[data-i18n=\"omni-step1-copy\"]": "使用 DeepSpec 在 8×B300（DP8）训练 5 层 DSpark 草稿；固定集平均接收长度 3.49 → 3.86。",
+  "[data-i18n=\"omni-intro\"]": "基于 OpenBMB MiniCPM-o 4.5，将 NVIDIA GPU 上的 DSpark 草稿训练，与华为昇腾 910C 上的 llama.cpp-omni / ggml-CANN 部署及全双工运行时优化串联起来。",
+  "[data-i18n=\"omni-step1-title\"]": "01 · GPU / 草稿训练",
+  "[data-i18n=\"omni-step1-copy\"]": "使用 DeepSpec 在 8 GPUs（DP8）训练 5 层 DSpark 草稿；固定集平均接收长度 3.49 → 3.86。",
   "[data-i18n=\"omni-step2-title\"]": "02 · 昇腾 / 跨平台部署",
   "[data-i18n=\"omni-step2-copy\"]": "完成混合精度 GGUF 转换与 910C 部署，并处理 KV 位置、流式状态对齐等运行时问题。",
   "[data-i18n=\"omni-step3-title\"]": "03 · 算子 / 运行时优化",
@@ -1340,7 +1340,7 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
   "[data-i18n=\"dp-observer\"]": "<strong>2. 先验证观测会不会扰动压测。</strong> DeviceTimer 交替做 4 OFF / 4 ON，健康档平均输入吞吐为 94,563 和 94,569 tok/s。样本不足以判断插桩对 LOW 出现概率的影响。指标采样从 5 s 缩短到 250 ms，分辨单次 chunk 完成，再用发压端的开始标记把采样窗口提前，覆盖异常起点。<a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/issues/35241#issuecomment-5323649556\" target=\"_blank\" rel=\"noreferrer\">DeviceTimer 对照</a>",
   "[data-i18n=\"dp-trace\"]": "<strong>3. 沿控制面追踪请求。</strong> 串联客户端 POST、Tokenizer、DataParallelController 与 scheduler 准入，发现生成式探活先经过 DPC，推进共享用户轮转或影响负载预算，之后才可能被忙碌的 scheduler 跳过。补丁隔离探活分发状态，保留显式 rank 与 P/D 路由。8 月 18 日先提交症状报告，8 月 20 日定位触发条件并提交补丁。<a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/issues/35241#issuecomment-5354692736\" target=\"_blank\" rel=\"noreferrer\">探活触发证据</a>",
   "[data-i18n=\"dp-ab-copy\"]": "<strong>4. 用 2×2 消融验证根因。</strong> 8 月 26 日固定镜像、负载、DP Attention、PrefillDelayer 与外部 <code>GET /health</code> 轮询，每轮重启服务，只切换补丁和生成式探活请求的创建。<a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/issues/35241#issuecomment-5422094664\" target=\"_blank\" rel=\"noreferrer\">四臂实验</a>",
-  "[data-i18n=\"dp-ab-scope\"]": "8×B300 · DeepSeek-V4-Pro · TP8/DP8 · 60k 输入 / 1 输出 · C16 · 160 请求",
+  "[data-i18n=\"dp-ab-scope\"]": "8 GPUs · DeepSeek-V4-Pro · TP8/DP8 · 60k 输入 / 1 输出 · C16 · 160 请求",
   "[data-i18n=\"dp-ab-arm\"]": "配置",
   "[data-i18n=\"dp-ab-result\"]": "轮次结果",
   "[data-i18n=\"dp-ab-tps\"]": "输入 tok/s",
@@ -1352,14 +1352,14 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
   "[data-i18n=\"dp-inventory\"]": "<strong>复盘时才补齐的定位线索。</strong> 严重 LOW 的活跃窗口内，跨 rank 的 scheduler running 请求总数中位数为 <strong>48</strong>，健康对照为 <strong>72–80</strong>。这里统计调度器在途请求数，和 kernel batch 维度分别计算。较轻的 LOW 仍可达到 80，因此用逐 rank dispatch 与四臂消融确认因果。修复后的健康轮次仍会出现 Delayer timeout。<a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/issues/35241#issuecomment-5488710824\" target=\"_blank\" rel=\"noreferrer\">修订后的机制</a>",
   "[data-i18n=\"pp-checksum\"]": "<strong>2. 对照接收后与计算前的数据。</strong> 在下游 Stage 分别于通信 Stream 接收完成后、Forward Stream 读取前对同一批 proxy tensor 计算 checksum。两轮 depth 2 复现分别有 <strong>76/7,498 和 378/7,498</strong> 次校验不一致。将旧引用保留到下一轮接收完成分配后，在相近的队列深度下校验不一致降至 <strong>0/7,499</strong>。<a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/issues/47613#evidence\" target=\"_blank\" rel=\"noreferrer\">校验与引用保留对照</a>",
   "[data-i18n=\"pp-lifetime\"]": "<strong>3. 在公共 launch 入口修复显存生命周期。</strong> CPU 调度清掉旧引用时，Forward Stream 可能还没读到激活。下一轮接收随即复用同一块显存，覆盖上一 microbatch 的输入。我在 <code>_pp_launch_batch</code> 中、<code>run_batch</code> 之前给每个非 CPU proxy tensor 调用 <code>record_stream(self.forward_stream)</code>，让 allocator 在 Forward Stream 使用结束后才复用显存。执行顺序仍由原有 Stream 依赖保证。",
-  "[data-i18n=\"pp-ab-caption\"]": "Kimi-K3 · 8×B300 · v0.5.22 · fake P/D · C64 · 连续输出至少 20 个 token 0 的请求",
+  "[data-i18n=\"pp-ab-caption\"]": "Kimi-K3 · 8 GPUs · v0.5.22 · fake P/D · C64 · 连续输出至少 20 个 token 0 的请求",
   "[data-i18n=\"pp-ab-shape\"]": "并行配置",
   "[data-i18n=\"pp-ab-depth\"]": "异步深度",
   "[data-i18n=\"pp-ab-before\"]": "修复前",
   "[data-i18n=\"pp-ab-after\"]": "修复后",
   "[data-i18n=\"dspark-isolate\"]": "<strong>2. 分离 TP 一致性、捕获顺序和 plan 越界。</strong> 应用 <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/31195\" target=\"_blank\" rel=\"noreferrer\">#31195</a> 后，<strong>120/120</strong> 轮 TP8 对照中，各 rank 的 verify budget、长度和 graph key 均一致。随后用四臂启动实验分离 planner 补丁 #32467 与 capture 顺序补丁 #33795。两者都关为 <strong>0/7</strong>，只修捕获顺序为 <strong>1/6</strong>，只修 planner 和两者都修各为 <strong>3/3</strong>，后两组每轮均捕获全部 35 个 shape。<a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/issues/33356\" target=\"_blank\" rel=\"noreferrer\">四臂实验</a>",
   "[data-i18n=\"dspark-producer\"]": "<strong>3. 在生产端捕获越界索引，并给最终方案做对照。</strong> 单卡复现直接调用 GPU-input planner，用 <code>max(valid ragged_id) &lt; sum(extend_lens)</code> 检查输出。冗余的 warp scratch 初始化可能覆盖其他 warp 已写好的归约结果，让变长输入误走等长路径。实际只有 360 行，坏 plan 却生成索引 383。我把 DarkSharpness 提议的 no-init 版本和原始版、加 barrier 版放在同一 session 比较，隔离 JIT 缓存，每组 30,000 次。当前固定 32 warp 的 launch 下，每个 warp 都会在原有归约后 barrier 前写好自己的槽。",
-  "[data-i18n=\"dspark-abc-scope\"]": "单卡 planner 回归 · 同一 B30Z session · 一组等长、两组变长输入",
+  "[data-i18n=\"dspark-abc-scope\"]": "单卡 planner 回归 · 同一 GPU session · 一组等长、两组变长输入",
   "[data-i18n=\"dspark-abc-variant\"]": "方案",
   "[data-i18n=\"dspark-abc-oob\"]": "越界 plan",
   "[data-i18n=\"dspark-abc-a\"]": "A · 原始初始化",
@@ -1368,10 +1368,10 @@ html[lang="zh-CN"] h1,html[lang="zh-CN"] h2{font-weight:650;letter-spacing:-.035
   "[data-i18n=\"dspark-regression\"]": "<strong>4. 分开验证持续回放和真实 ragged 覆盖。</strong> 披露的 v0.5.16 回移栈在 C64–C1024 单压 Decode 中完成 <strong>18,560/18,560</strong> 请求，确认有 Graph Replay。这组自然负载的 verify 长度是等长的，因此另用强制预算探针，观测到 <strong>39/43 个真正 ragged 的调度块</strong>，该窗口未见 GPU fault 或预算违规。之后把外部并发提到 C2560，测试的是 MRR 固定为 1024 时的准入压力。<a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/issues/34297\" target=\"_blank\" rel=\"noreferrer\">持续回放与覆盖记录</a>",
   "[data-i18n=\"dspark-attribution\"]": "我提交故障报告、构建复现、完成对照实验并提交正式 Review。#32467 的最终 no-init 代码由 EanWang211123 编写并合入。我另外跟进了 Breakable CUDA Graph 捕获顺序（<a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/34286\" target=\"_blank\" rel=\"noreferrer\">#34286</a>）和 P/D draft-input 交接回归（<a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/34410\" target=\"_blank\" rel=\"noreferrer\">#34410</a>）。",
   "[data-i18n=\"dspark-case-links\"]": "<a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/issues/34297\" target=\"_blank\" rel=\"noreferrer\">排障路线图 #34297</a> · <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/32467#discussion_r3749014153\" target=\"_blank\" rel=\"noreferrer\">我的 A/B/C 实验与技术分析</a> · <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/32467#pullrequestreview-4896206171\" target=\"_blank\" rel=\"noreferrer\">我提交的 GitHub Review</a> · <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/32467\" target=\"_blank\" rel=\"noreferrer\">合入的修复 #32467</a>",
-  "[data-i18n=\"gb-upstream\"]": "<strong>上游通用保护。</strong> <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/43216\" target=\"_blank\" rel=\"noreferrer\">#43216</a> 于 2026 年 10 月 22 日合入。当 TP、EP 或 DP 涉及多 rank 且任一 CUDA Graph 阶段启用时，默认设置 <code>NCCL_GRAPH_REGISTER=0</code>，并保留显式覆盖。原 GB300 DCP <code>a2a</code> 配置满足该条件，因此我关闭了范围更窄的 <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/45371\" target=\"_blank\" rel=\"noreferrer\">#45371</a>（未合入），并将 <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/issues/45367#issuecomment-6704556147\" target=\"_blank\" rel=\"noreferrer\">Issue #45367</a> 标为已完成。",
-  "[data-i18n=\"phase-k3-scope\"]": "K3 使用同负载随机长度测试，64k 输入与 1k 输出是长度上限。PP 的独立对照与 GB300 DCP 压力验证见公开记录。 <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/47614#speed-tests-and-profiling\" target=\"_blank\" rel=\"noreferrer\">PR #47614</a> · <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/issues/45367#high-concurrency-stability\" target=\"_blank\" rel=\"noreferrer\">Issue #45367</a>",
+  "[data-i18n=\"gb-upstream\"]": "<strong>上游通用保护。</strong> <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/43216\" target=\"_blank\" rel=\"noreferrer\">#43216</a> 于 2026 年 10 月 22 日合入。当 TP、EP 或 DP 涉及多 rank 且任一 CUDA Graph 阶段启用时，默认设置 <code>NCCL_GRAPH_REGISTER=0</code>，并保留显式覆盖。原 GPU DCP <code>a2a</code> 配置满足该条件，因此我关闭了范围更窄的 <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/45371\" target=\"_blank\" rel=\"noreferrer\">#45371</a>（未合入），并将 <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/issues/45367#issuecomment-6704556147\" target=\"_blank\" rel=\"noreferrer\">Issue #45367</a> 标为已完成。",
+  "[data-i18n=\"phase-k3-scope\"]": "K3 使用同负载随机长度测试，64k 输入与 1k 输出是长度上限。PP 的独立对照与 GPU DCP 压力验证见公开记录。 <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/pull/47614#speed-tests-and-profiling\" target=\"_blank\" rel=\"noreferrer\">PR #47614</a> · <a class=\"inline-link\" href=\"https://github.com/sgl-project/sglang/issues/45367#high-concurrency-stability\" target=\"_blank\" rel=\"noreferrer\">Issue #45367</a>",
   "[data-i18n=\"phase-title\"]": "长上下文推理评测",
-  "[data-i18n=\"phase-intro\"]": "在 B300、GB300 上开展长上下文单压 P / D，结合吞吐与延迟评估并行策略和部署选型。",
+  "[data-i18n=\"phase-intro\"]": "在 GPU、GPU 上开展长上下文单压 P / D，结合吞吐与延迟评估并行策略和部署选型。",
   "[data-i18n=\"phase-summary\"]": "展开查看代表性评测",
   "[data-i18n=\"phase-caption\"]": "SGLang 代表性评测",
   "[data-i18n=\"phase-model\"]": "模型",

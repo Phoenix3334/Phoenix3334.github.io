@@ -9,7 +9,7 @@ tags: [SGLang, Pipeline-Parallelism, CUDA, Correctness]
 
 一次 Decode 请求没有 OOM，没有 CUDA illegal access，也没有明显的服务崩溃，却可能长时间连续输出异常 token。对于在线推理服务，这类**静默正确性错误**比一个明确的 Crash 更难被快速发现。
 
-我在 Kimi-K3、8×B300 的异步 Pipeline Parallel（PP）Decode 场景里遇到过这样的问题。最后发现，模型和算子本身并不是主要原因：**一个在通信 Stream 上接收的 Tensor，随后在 Forward Stream 上消费，却没有把这段异步使用关系正确登记给 CUDA Caching Allocator。**
+我在 Kimi-K3、8 GPUs 的异步 Pipeline Parallel（PP）Decode 场景里遇到过这样的问题。最后发现，模型和算子本身并不是主要原因：**一个在通信 Stream 上接收的 Tensor，随后在 Forward Stream 上消费，却没有把这段异步使用关系正确登记给 CUDA Caching Allocator。**
 
 **先说结论：** 异步 PP 为了重叠通信与计算，让接收 Hidden States 和后续 Forward 运行在不同 CUDA Stream 上。但 CPU 提交操作后，GPU 不一定已经消费完 Tensor；如果 Caching Allocator 不知道它仍在另一条 Stream 上被使用，就可能提前复用显存，造成没有 Crash 的静默输出错误。**Event/Wait 负责生产者与消费者的执行顺序，`record_stream` 负责显存生命周期，两者不能互相替代。** 这次修复在已覆盖的测试组合中将异常请求降至 0/192；正确性是有效吞吐的前提。
 
@@ -239,7 +239,7 @@ Decode 出现 silent corruption
 
 ## 05 · 多组 PP 形状下的验证
 
-实验主要在 Kimi-K3、8×B300、历史 v0.5.22 相关配置中完成，使用 **fake P/D transfer**。对多个 PP/TP/DCP 形状和异步深度做了对比：
+实验主要在 Kimi-K3、8 GPUs、历史 v0.5.22 相关配置中完成，使用 **fake P/D transfer**。对多个 PP/TP/DCP 形状和异步深度做了对比：
 
 | PP / TP 组合 | Async depth | 修复前异常请求 | 修复后 |
 | :--- | ---: | ---: | ---: |
@@ -304,4 +304,4 @@ for tensor in pp_proxy_tensors.values():
 - [PyTorch · CUDA Semantics](https://docs.pytorch.org/docs/stable/notes/cuda.html)
 - **原始修复**：[PR #47614](https://github.com/sgl-project/sglang/pull/47614) · [Issue #47613](https://github.com/sgl-project/sglang/issues/47613)
 
-*实验边界：主要 B300 复现与修复验证为历史 v0.5.22 / fake P/D 结果，不代表真实双节点 P/D、所有 PP 事件循环和最终合入版本均已完成相同的 GPU 复测。*
+*实验边界：主要 GPU 复现与修复验证为历史 v0.5.22 / fake P/D 结果，不代表真实双节点 P/D、所有 PP 事件循环和最终合入版本均已完成相同的 GPU 复测。*

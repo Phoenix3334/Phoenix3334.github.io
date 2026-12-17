@@ -11,7 +11,7 @@
 **Feihong Guo · 郭飞鸿** — AI Infrastructure / LLM Inference Engineering  
 Zhengzhou University · Baidu AI Cloud AI Infrastructure internship (May–Nov 2026) · SGLang contributor
 
-I benchmarked and tuned **SGLang serving for DeepSeek-V4-Pro, V4.1-Flash and Kimi K3** on H200/B300/GB300. I use workload measurements to select hardware and parallel layouts, size Prefill and Decode against a service objective, and trace correctness issues to their runtime cause.
+I benchmarked and tuned **SGLang serving for DeepSeek-V4-Pro, V4.1-Flash and Kimi K3** on H200 与 NVIDIA GPU 平台. I use workload measurements to select hardware and parallel layouts, size Prefill and Decode against a service objective, and trace correctness issues to their runtime cause.
 
 ### `$ work --focus`
 
@@ -26,10 +26,10 @@ I benchmarked and tuned **SGLang serving for DeepSeek-V4-Pro, V4.1-Flash and Kim
 
 | Record | My contribution | Upstream result |
 | --- | --- | --- |
-| [SGLang #47614](https://github.com/sgl-project/sglang/pull/47614) | PP receive-tensor lifetime diagnosis, implementation, and B300 validation | **Authored · merged** |
+| [SGLang #47614](https://github.com/sgl-project/sglang/pull/47614) | PP receive-tensor lifetime diagnosis, implementation, and GPU validation | **Authored · merged** |
 | [SGLang #35721](https://github.com/sgl-project/sglang/pull/35721) | Isolate health-check state from user routing; regression tests | **Authored · merged · v0.5.22** |
-| [#43786](https://github.com/sgl-project/sglang/pull/43786) | Fused inverse RoPE into CUDA UE8M0 FP8 `wo_a` activation quantization while preserving BF16 rounding and packed scales | Authored · merged 4 Nov 2026 · B200 kernel and graph tests 7/7 |
-| [#48404](https://github.com/sgl-project/sglang/pull/48404) | Reproduced incompatible EPLB recorder modes crashing at rebalance and added startup argument validation | Authored · merged 7 Nov 2026 · 4×B300 local invalid/valid path checks |
+| [#43786](https://github.com/sgl-project/sglang/pull/43786) | Fused inverse RoPE into CUDA UE8M0 FP8 `wo_a` activation quantization while preserving BF16 rounding and packed scales | Authored · merged 4 Nov 2026 · GPU kernel and graph tests 7/7 |
+| [#48404](https://github.com/sgl-project/sglang/pull/48404) | Reproduced incompatible EPLB recorder modes crashing at rebalance and added startup argument validation | Authored · merged 7 Nov 2026 · 4 GPUs local invalid/valid path checks |
 | [SGLang #32467](https://github.com/sgl-project/sglang/pull/32467#discussion_r3749014153) | Formal technical review and controlled A/B/C validation of the planner-race repair | **Fix merged** · EanWang211123 authored the PR |
 | [SGLang #39487](https://github.com/sgl-project/sglang/pull/39487) | Original report, draft implementation, and DCP KV-recovery validation | **Fix merged** · kpham-sgl integrated the repair |
 | [SGLang #32183](https://github.com/sgl-project/sglang/pull/32183#pullrequestreview-4897392620) | Formal review distinguishing verifier-window correctness from other DSpark failures | **PR open** |
@@ -38,7 +38,7 @@ I benchmarked and tuned **SGLang serving for DeepSeek-V4-Pro, V4.1-Flash and Kim
 
 ### `$ benchmark --selected`
 
-- **DeepSeek-V4-Pro:** At 60k input / 1k output, recorded eight-GPU phase-isolated AR Decode throughput of **43.74k tok/s on B300** and **46.09k tok/s on GB300**. Independent EAGLE points reached **46.81k / 48.01k output tok/s** with simulated acceptance ≈0.70. Each platform and configuration has its own measurement scope.
+- **DeepSeek-V4-Pro:** At 60k input / 1k output, recorded eight-GPU phase-isolated AR Decode throughput of **43.74k tok/s on GPU** and **46.09k tok/s on GPU**. Independent EAGLE points reached **46.81k / 48.01k output tok/s** with simulated acceptance ≈0.70. Each platform and configuration has its own measurement scope.
 - **V4.1-Flash:** On the reported real-token 64K/C32 Prefill workload, frozen placement lowered rank-count CV **0.149 → 0.047** and increased input throughput **0.95%**. The [RFC #44697](https://github.com/sgl-project/sglang/issues/44697) separates logical routing, physical placement and runtime cost.
 - **Kimi K3:** Compared TP/EP/MegaMoE and PP layouts, investigated KV/SSM capacity and diagnosed a cross-stream tensor lifetime fault in async pipeline Decode.
 
@@ -46,7 +46,7 @@ I benchmarked and tuned **SGLang serving for DeepSeek-V4-Pro, V4.1-Flash and Kim
 
 - **Multimodal startup:** [lazy CUDA VMM transport #45384](https://github.com/sgl-project/sglang/pull/45384) and [multi-tokenizer warmup serialization #45584](https://github.com/sgl-project/sglang/pull/45584).
 - **Graph and speculative execution:** [Breakable CUDA Graph synchronization #34286](https://github.com/sgl-project/sglang/pull/34286) and [DSpark P/D handoff regression #34410](https://github.com/sgl-project/sglang/pull/34410).
-- **GB300 DCP investigation:** [Issue #45367](https://github.com/sgl-project/sglang/issues/45367) documents my reproduction and NCCL registration A/B. The broader [upstream #43216](https://github.com/sgl-project/sglang/pull/43216) covers the reported graph-enabled configuration at the source level. My [DCP guard #45371](https://github.com/sgl-project/sglang/pull/45371) was superseded, and [persistent buffers #45824](https://github.com/sgl-project/sglang/pull/45824) closed after high-load correctness failures. [Case study](https://phoenix3334.github.io/#gb300-dcp).
+- **GPU DCP investigation:** [Issue #45367](https://github.com/sgl-project/sglang/issues/45367) documents my reproduction and NCCL registration A/B. The broader [upstream #43216](https://github.com/sgl-project/sglang/pull/43216) covers the reported graph-enabled configuration at the source level. My [DCP guard #45371](https://github.com/sgl-project/sglang/pull/45371) was superseded, and [persistent buffers #45824](https://github.com/sgl-project/sglang/pull/45824) closed after high-load correctness failures. [Case study](https://phoenix3334.github.io/#gpu-dcp).
 
 ### `$ projects --selected`
 
