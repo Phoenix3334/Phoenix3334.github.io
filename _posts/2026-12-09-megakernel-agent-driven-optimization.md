@@ -4,6 +4,7 @@ longform: true
 editorial_focus: true
 title: "从 MegaMoE 到 Megakernel：融合边界、GPU 调度与 Agent 驱动优化"
 date: 2026-12-09 00:00:00 +0800
+last_modified_at: 2026-12-18 00:00:00 +0800
 lang: zh-CN
 summary: "从 CUDA Graph、PDL 与 Warp Specialization 理解 Megakernel 的收益和边界，比较 Together Compiler、SGLang、Mirage 和 VibeSys，并讨论多 Agent 算子优化如何接入 CI/CD 与可复现性能评测。"
 tags: [Megakernel, MegaMoE, CUDA, PDL, Agent, CI-CD, AI-Infra]
@@ -12,7 +13,7 @@ permalink: /blog/2026/12/09/megakernel-agent-driven-optimization/
 
 <!-- infra-review-start -->
 <details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
-<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 5 个问题（点击展开）</summary>
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 6 个问题（点击展开）</summary>
 <div style="padding-top:8px">
 <p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>昨天面试 · Kernel 融合</strong></summary>
@@ -44,6 +45,11 @@ permalink: /blog/2026/12/09/megakernel-agent-driven-optimization/
 <p><strong>参考回答：</strong>算子资源偏好不同，融合可能增加寄存器、SMEM、指令缓存和 barrier 压力；应以 workload、并发、SLO、关键路径选融合边界，而不是按 kernel 数量排名。</p>
 
 </details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>06 · Megakernel 的同步正确性如何验证？Lean 能替代真机测试吗？</strong></summary>
+<p><strong>参考回答：</strong>融合将跨 Kernel 的依赖转移到 Kernel 内部，Warp Specialization、TMA、共享内存槽位复用等都会引入更细粒度的同步约束。除了 Reference、边界 Shape、Graph 与压力回归，还可在工具覆盖时用 Lachesis / Lean 对 PTX 模型内的关键同步或功能性质进行形式证明；模型仍需真机 Litmus Test 验证，性能也必须实测。详见 <a href="/blog/2026/11/20/from-issue-pr-to-cicd-review/#lean-formal-verification">CI/CD 专题 2026-12-18 更新</a>。</p>
+<p><strong>追问要点：</strong>用形式证明补充正确性门禁，不把它当作性能证据，也不声称已在本人项目部署。</p>
+</details>
+
 </div>
 </details>
 </div>
@@ -254,6 +260,8 @@ Worker 不应自行修改评测标准来提高得分；需要保留固定的正�
 快速 CPU 测试不能替代真实 GPU 测试，单卡也不能替代多卡通信回归。高风险变更应触发相应硬件与拓扑的验证；资源不足时，结果必须标为未验证，而不是默认为通过。
 
 在我的 SGLang 开源工作中，[DP Health 路由修复 #35721](https://github.com/sgl-project/sglang/pull/35721) 和 [PP Stream 生命周期修复 #47614](https://github.com/sgl-project/sglang/pull/47614) 分别涉及调度状态隔离和异步执行正确性。这类缺陷说明：模型能够持续输出 Token，也不代表调度或数值结果正确。它们是运行时工程案例，不是 Agent 自动生成 Megakernel 的实验。
+
+**2026-12-18 更新 · 形式化正确性门禁：** 对 Warp Specialization、TMA、Shared Memory 复用等高风险路径，常规数值和压力测试还可结合 PTX Litmus Test，以及在适用时采用 Lean / Lachesis 的形式化证明。具体的模型可信边界、Evaluator 分层、验证状态和面试问题，见 [CI/CD 专题第 11.6 节](/blog/2026/11/20/from-issue-pr-to-cicd-review/#lean-formal-verification)。形式证明不是性能验证，也不是已部署的自动化流程。
 
 ### 12. 为什么 Agent 不应只优化一个吞吐数字？
 
