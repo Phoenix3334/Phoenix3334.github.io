@@ -63,12 +63,28 @@ permalink: /blog/2026/12/03/deepep-eplb-moe-serving/
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>基础 5 · Roofline、带宽和算术强度怎么判断瓶颈？</strong></summary>
 <p><strong>参考回答：</strong>算术强度是计算量与数据搬运量之比，Roofline 用算术强度、带宽和峰值算力估计性能上界。低算术强度的算子可能受访存带宽限制，提高数据复用或减少中间张量读写可能有效。高算术强度的 GEMM 可能更接近计算吞吐上限。实际还要看对应存储层、访存延迟、输入规模和硬件利用率，不能仅凭理论模型定论。</p>
 </details>
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>工具概览 1 · 用 Nsys 主要看哪些信息？</strong></summary>
-<p><strong>参考回答：</strong>我会结合 CPU 线程与 CUDA API 看调度、同步和 Launch 开销，结合 GPU Stream 时间线看 Kernel 执行、空隙和重叠，再看 NCCL 通信、内存拷贝以及多 Rank 的等待。热点统计关注 Kernel 的累计耗时、调用次数、单次耗时和不同配置。NVTX 可以标记模型阶段，GPU Metrics 可在支持的环境中辅助观察 SM、Tensor 和显存带宽随时间的变化。</p>
-<p>判断时结合采集窗口和时间线。Kernel 时间之和可能包含并发重叠，GPU Util 或 SM Active 较高也不能单独说明算力跑满。</p>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>工具概览 1 · Nsys 具体看什么，怎么判断？</strong></summary>
+<p><strong>面试简答：</strong>我先用 Nsys 在真实负载下看 CPU 调度、GPU Kernel 时间线和通信重叠，找出空闲、热点与 Rank 之间的等待，再结合 Kernel 累计耗时和调用次数筛选值得深入的对象。分析时会结合时间线判断关键路径，最后以真实 Benchmark 验证。</p>
+<table><thead><tr><th>观察项</th><th>怎么看</th><th>推理场景与判断</th></tr></thead><tbody>
+<tr><td>CPU / CUDA API</td><td>CPU 线程、Launch、同步调用和 API 耗时</td><td>GPU 有空隙时，检查 Scheduler 是否及时提交任务，以及是否存在频繁同步。API 耗时高不自动说明 CPU 计算慢，可能包含等待。</td></tr>
+<tr><td>GPU Timeline / Stream</td><td>Kernel 的开始结束时间、Stream 和空隙</td><td>Decode 中小 Kernel 密集且有 Launch Gap 时，考虑 CUDA Graph 或算子融合；要结合 CPU 时间线和依赖确认原因。</td></tr>
+<tr><td>Kernel 统计</td><td>总耗时、调用次数、平均及分布，按名称和配置区分</td><td>优先考虑频繁调用、累计耗时高且有代表性的 Kernel；异常长尾单独排查。跨 Stream 的耗时相加可能重复计算重叠。</td></tr>
+<tr><td>通信与多卡</td><td>NCCL、各 Rank 时间线、计算通信重叠</td><td>EP All-to-All 或 EPLB 权重迁移是否暴露在关键路径，某个 Rank 是否到达较晚。NCCL 时间长也可能包含等待。</td></tr>
+<tr><td>内存拷贝与 NVTX</td><td>H2D / D2H / D2D，及业务阶段标记</td><td>分析 KV 传输和拷贝是否与计算重叠，用标记把 Kernel 对应到 Prefill、Decode 或具体层。</td></tr>
+<tr><td>GPU Metrics</td><td>设备支持时采样 SM、Tensor 和 DRAM 活动随时间变化</td><td>帮助发现阶段变化和空闲，采样间隔会影响短 Kernel 的可见性；SM Active 高不等于 Tensor Core 算力跑满。</td></tr>
+</tbody></table>
 </details>
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>工具概览 2 · 用 NCU 主要看哪些信息？</strong></summary>
-<p><strong>参考回答：</strong>先看 Speed of Light 和 Roofline，初步判断计算吞吐与访存带宽的限制，再看 Launch 配置，包括 Grid、Block、寄存器和 Shared Memory。之后结合 Occupancy、调度器与 Warp Stall 观察延迟隐藏情况，并按需要查看 Tensor Core、DRAM、L2、访存效率及 Spill。具体关注项取决于目标 Kernel 和分析假设，最终以实际耗时及服务收益验证。</p>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>工具概览 2 · NCU 具体看什么，怎么判断？</strong></summary>
+<p><strong>面试简答：</strong>我会先通过 Speed of Light 和 Roofline 判断热点 Kernel 是偏计算、偏访存，还是整体利用率偏低，然后结合 Launch、Occupancy、Scheduler 和 Memory Workload 找可能的限制。具体优化方向需要再通过对照实验和端到端测试验证。</p>
+<table><thead><tr><th>观察项</th><th>怎么看</th><th>可能的分析方向</th></tr></thead><tbody>
+<tr><td>Speed of Light / Roofline</td><td>SM 与 Memory 吞吐，算术强度对应的性能位置</td><td>GEMM 关注计算管线，RoPE 或 Pack 关注数据搬运。首页 Memory Throughput 不直接等于 HBM 带宽，要进一步看 DRAM、L2。</td></tr>
+<tr><td>Launch Statistics</td><td>Grid、Block、寄存器、Shared Memory、Waves</td><td>Grid 太小可能覆盖不了所有 SM；寄存器或共享内存较高可能限制驻留。结合实际 Shape 判断。</td></tr>
+<tr><td>Occupancy</td><td>理论和实际驻留 Warp 占比，以及资源限制项</td><td>低占用可能降低延迟隐藏能力。融合与流水线也会增加资源消耗，需结合耗时和调度器判断。</td></tr>
+<tr><td>Scheduler / Warp Stall</td><td>Active、Eligible、Issued，以及访存依赖、同步等等待</td><td>可发射 Warp 少且发射空闲时，再看等待原因。Stall 采样是定位线索，需要结合代码与其他指标。</td></tr>
+<tr><td>Memory Workload</td><td>DRAM / L2 吞吐、缓存命中、访存合并、Shared Memory 冲突</td><td>检查 Pack 访问粒度、数据复用或融合前后流量变化。带宽低也可能是延迟、并行度或其他限制。</td></tr>
+<tr><td>指令与寄存器</td><td>Tensor 管线活动、指令分布和可能的 Spill</td><td>分析 GEMM 是否有效使用矩阵计算管线，或融合后的寄存器压力。Local Memory 访问需要结合编译结果判断是否由 Spill 引起。</td></tr>
+</tbody></table>
+<p><strong>关于 AI 辅助：</strong>可以用 AI 汇总报告、生成统计脚本和提出排查假设。自己需要确认采集口径、负载代表性、指标含义和前后对照，并用实际数据验证结论。</p>
 </details>
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>06 · Nsys 和 NCU 怎么配合？</strong></summary>
 <p><strong>参考回答：</strong>先在真实负载下用 Nsys 看 CPU 调度、GPU 时间线、通信重叠和各 Rank 的表现，再结合 Kernel 调用次数、累计耗时及代表性配置筛选热点。针对值得优化的 Kernel，用 NCU 观察资源使用、计算和访存等指标。最后回到服务压测验证收益。Kernel 时间之和可能包含跨 Stream 重叠，不能直接当作端到端关键路径时间。</p>
