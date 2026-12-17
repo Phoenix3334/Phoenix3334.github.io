@@ -5,7 +5,7 @@ editorial_focus: true
 title: "从 MoE 训练到推理：DeepEP、EPLB 与大规模专家并行"
 date: 2026-12-03 12:00:00 +0800
 lang: zh-CN
-summary: "理解 MoE 的训练与推理执行链、DeepEP 的 P/D 通信路径及 EPLB 的物理专家布局，并以 V4.1-Flash 实测分析负载均衡与端到端性能的关系。"
+summary: "理解 MoE 的训练与推理执行链、DeepEP 的 P/D 通信路径及 EPLB 的物理专家布局，结合 V4.1-Flash 实测与 Nsys/NCU 分析方法，解释负载均衡和端到端性能的关系。"
 tags: [MoE, DeepEP, EPLB, LLM-Inference, Distributed-Training]
 permalink: /blog/2026/12/03/deepep-eplb-moe-serving/
 ---
@@ -14,7 +14,7 @@ permalink: /blog/2026/12/03/deepep-eplb-moe-serving/
 <details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
 <summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 基础与项目 16 题（点击展开）</summary>
 <div style="padding-top:8px">
-<p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
+<p style="font-size:.9em">先尝试口述，再展开参考回答与追问要点。每组与每题默认收起，详细推导、对照实验与边界说明见正文。</p>
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>专家并行与通信</strong></summary>
 <div style="padding:8px 0 0">
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · EP Dispatch / Combine 传的是什么？与 P/D 传输的 KV 一样吗？</strong></summary>
@@ -48,55 +48,50 @@ permalink: /blog/2026/12/03/deepep-eplb-moe-serving/
 </details>
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>Profiling 与实验设计</strong></summary>
 <div style="padding:8px 0 0">
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>基础 1 · Nsys、NCU 和 Microbenchmark 分别是什么？</strong></summary>
-<p><strong>参考回答：</strong>Nsys 记录 CPU、GPU 和通信的时间线，帮助定位执行间隙、热点以及计算通信重叠。NCU 分析选定 Kernel 的硬件执行情况，例如寄存器、共享内存、调度器和存储吞吐。Microbenchmark 是隔离目标工作负载的测试方法，可用 CUDA Event 计时，也可配合 Nsys 或 NCU。三者可以配合使用。</p>
+<p>以下回答按真实面试的叙述顺序组织。可先口述主回答，再根据追问展开关键概念或实验；具体推导见正文 <a href="#profiling">Profiling 章节</a>。</p>
+<details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>06 · 面试开场：Nsys 和 NCU 的区别？你实际怎么用？</strong></summary>
+<p><strong>口述回答：</strong>我一般先从 Serving 的吞吐、TTFT、TPOT 入手，用 Nsys 对真实负载做系统级 Profiling，查看 CPU 调度、GPU Kernel 的时间线、计算通信重叠和多 Rank 的等待关系。找到主要热点后，再用 NCU 做 Kernel 级分析，重点结合 Roofline、计算与访存吞吐、Launch 配置和 Occupancy 判断具体限制。对于 Kimi 或 DeepSeek 这种多卡大模型，我倾向于抽出有代表性的调用做 Microbenchmark，因为这样更容易固定输入、控制变量并减少采集对原始执行的影响。最后放回服务验证。</p>
+<p><strong>追问要点：</strong>系统级定位 → 算子级归因 → 固定变量复现 → 端到端验证。Nsys 也能采集部分 GPU 硬件指标，但 NCU 的微架构分析更细。</p>
 </details>
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>基础 2 · SM、Block 和 Warp 的关系是什么？</strong></summary>
-<p><strong>参考回答：</strong>GPU 由多个 SM 组成，Kernel 的 Grid 包含多个 Block，Block 被分配到 SM 驻留并执行。在 NVIDIA GPU 上，一个 Warp 通常由 32 个线程组成，是调度器发射指令的基本单位。一个 SM 可以驻留多个 Block 和 Warp，具体数量受到硬件上限、寄存器及共享内存等资源约束。</p>
+<details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>07 · Nsys 时间线主要关注什么？如何找到值得优化的热点？</strong></summary>
+<p><strong>口述回答：</strong>我先从 CPU Scheduler、CUDA API 和 GPU Stream 看任务供应及同步，再看 Kernel 的累计时长、调用次数和分布。对于分布式模型还要对齐不同 Rank，看 NCCL 等通信与计算的重叠、等待和尾部。在 DeepSeek 的长上下文 Prefill 里，会把稳定反复出现的 MegaMoE Shape 与偶发长尾分开；在 Decode 里则会留意频繁出现的小算子与 Launch Gap。</p>
+<p><strong>追问要点：</strong>GPU 有空隙 → 检查 CPU 调度与同步；时间线连续但某 Kernel 占用长 → 深入该 Kernel；通信很长 → 对齐 Rank，区分传输、等待以及是否暴露在关键路径。</p>
 </details>
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>基础 3 · Occupancy 是什么，为什么不是越高越好？</strong></summary>
-<p><strong>参考回答：</strong>Occupancy 衡量 SM 的驻留 Warp 数与硬件允许的最大驻留 Warp 数之比。理论值由 Block 大小、寄存器、共享内存等限制共同决定，实际值则反映执行过程中的平均驻留情况。以 H100 为例，一个 SM 最多 64 个 Warp，若资源限制使它只能驻留一个 512 线程 Block，即 16 个 Warp，理论 Occupancy 为 25%。更多驻留 Warp 有助于隐藏访存和指令延迟，但不能保证执行效率。大 Tile、流水线和数据复用有时会占用更多资源，使 Occupancy 下降却让 Kernel 更快。</p>
+<details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>08 · Nsys 的累计 Kernel Time、GPU Busy 和 SM Active 一样吗？</strong></summary>
+<p><strong>口述回答：</strong>累计 Kernel Time 是各次 Kernel 执行时长的总和，跨 Stream 并发可能重复计入同一时间段。GPU Busy 需要针对单卡对执行区间取并集，再除以观测窗口；SM Active 是更细的 SM 活动计数。比如两个 Kernel 时长为 10 μs 和 8 μs，重叠 5 μs，累计 18 μs，实际忙碌区间仅 13 μs。GPU 忙碌也可能包含内部等待，不能据此说 Tensor Core 或 HBM 已经跑满。</p>
+<p><strong>追问要点：</strong>时间占比和硬件利用率分开看。端到端收益取决于关键路径，NCCL 或某个 Kernel 的累计占比不能直接乘作收益。</p>
 </details>
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>基础 4 · Active、Eligible、Issued 和 Warp Stall 有什么关系？</strong></summary>
-<p><strong>参考回答：</strong>Active Warp 已驻留在 SM，Eligible Warp 的依赖已满足、可以被调度，Issued Warp 则在当前周期被选中发射指令。Warp 可能等待访存、计算依赖或同步。分析时先看调度器是否缺少可发射 Warp，再看 Stall 原因。Occupancy 高只表示驻留 Warp 多，不能证明它们都在执行有效计算。</p>
+<details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>09 · 为什么要 Microbenchmark？怎么从 Nsys 的结果构造它？</strong></summary>
+<p><strong>口述回答：</strong>完整 Serving 里动态 Batch、路由、缓存与其他 Kernel 都在变化，单独验证一个优化比较困难。我会先从 Nsys 选累计耗时高且有代表性的调用，再用日志和源码确认 Shape、Dtype、Stride、布局等，复用官方测试或写一个独立脚本。固定输入和实现，只调整目标变量，例如 Tile、流水级数或 Pack 访问粒度，同时检查输出正确性。独立测试仍执行真实 Kernel，方便复测和参数扫描，最后还需在真实负载下确认性能。</p>
+<p><strong>追问要点：</strong>Nsys 本身通常不能恢复全部输入参数。MoE 需要复现 Expert Token 分布，长上下文 Attention 需要复现长度与 KV 状态。Microbenchmark 可用 CUDA Event、Nsys 或 NCU，三者不是必须绑定的。</p>
 </details>
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>基础 5 · Roofline、带宽和算术强度怎么判断瓶颈？</strong></summary>
-<p><strong>参考回答：</strong>算术强度是计算量与数据搬运量之比，Roofline 用算术强度、带宽和峰值算力估计性能上界。低算术强度的算子可能受访存带宽限制，提高数据复用或减少中间张量读写可能有效。高算术强度的 GEMM 可能更接近计算吞吐上限。实际还要看对应存储层、访存延迟、输入规模和硬件利用率，不能仅凭理论模型定论。</p>
+<details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>10 · DeepGEMM 的 NCU 脚本是什么类型？能不能直接 Profile 完整模型？</strong></summary>
+<p><strong>口述回答：</strong>MegaMoE 自带的是多卡独立 Benchmark，保留了融合算子的计算、真实跨卡通信和 Rank 协同，但不需要启动完整模型。也可以在原程序中用 Kernel Filter 定向采集 NCU，不过硬件计数器可能需要多个采集 Pass 与 Replay，影响原本的异步执行关系。因此真实服务我主要用 Nsys；分析特定 Kernel 时更倾向于可控的 Microbenchmark。早期独立 MegaMoE 测试中完成过基础 Launch 与理论 Occupancy 采集，完整的 NCU 内部指标分解没有作为已有结论。</p>
+<p><strong>追问要点：</strong>不要把 NCU 说成只能模拟、也不要把多卡 Microbenchmark 当成单卡 GEMM。融合 Kernel 的通信与计算路径需要保留。</p>
 </details>
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>工具概览 1 · Nsys 具体看什么，怎么判断？</strong></summary>
-<p><strong>面试简答：</strong>我先用 Nsys 在真实负载下看 CPU 调度、GPU Kernel 时间线和通信重叠，找出空闲、热点与 Rank 之间的等待，再结合 Kernel 累计耗时和调用次数筛选值得深入的对象。分析时会结合时间线判断关键路径，最后以真实 Benchmark 验证。</p>
-<table><thead><tr><th>观察项</th><th>怎么看</th><th>推理场景与判断</th></tr></thead><tbody>
-<tr><td>CPU / CUDA API</td><td>CPU 线程、Launch、同步调用和 API 耗时</td><td>GPU 有空隙时，检查 Scheduler 是否及时提交任务，以及是否存在频繁同步。API 耗时高不自动说明 CPU 计算慢，可能包含等待。</td></tr>
-<tr><td>GPU Timeline / Stream</td><td>Kernel 的开始结束时间、Stream 和空隙</td><td>Decode 中小 Kernel 密集且有 Launch Gap 时，考虑 CUDA Graph 或算子融合；要结合 CPU 时间线和依赖确认原因。</td></tr>
-<tr><td>Kernel 统计</td><td>总耗时、调用次数、平均及分布，按名称和配置区分</td><td>优先考虑频繁调用、累计耗时高且有代表性的 Kernel；异常长尾单独排查。跨 Stream 的耗时相加可能重复计算重叠。</td></tr>
-<tr><td>通信与多卡</td><td>NCCL、各 Rank 时间线、计算通信重叠</td><td>EP All-to-All 或 EPLB 权重迁移是否暴露在关键路径，某个 Rank 是否到达较晚。NCCL 时间长也可能包含等待。</td></tr>
-<tr><td>内存拷贝与 NVTX</td><td>H2D / D2H / D2D，及业务阶段标记</td><td>分析 KV 传输和拷贝是否与计算重叠，用标记把 Kernel 对应到 Prefill、Decode 或具体层。</td></tr>
-<tr><td>GPU Metrics</td><td>设备支持时采样 SM、Tensor 和 DRAM 活动随时间变化</td><td>帮助发现阶段变化和空闲，采样间隔会影响短 Kernel 的可见性；SM Active 高不等于 Tensor Core 算力跑满。</td></tr>
-</tbody></table>
+<details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>11 · NCU 打开后先看什么？如何判断 Kernel 的瓶颈？</strong></summary>
+<p><strong>口述回答：</strong>通常我先看 Speed of Light 和 Roofline，判断 SM 与存储吞吐是否接近对应的峰值，再看 Kernel 的算术强度。如果偏计算，就进一步关注 Tensor Core 的使用和矩阵规模；如果偏访存，看 DRAM、L2 的流量、缓存命中和访问效率；如果两边利用率都较低，就检查 Grid、Waves、Occupancy 以及 Scheduler 和 Warp Stall，判断并行工作是否足够、发射是否受到数据依赖或同步拖累。不同指标之间需要互相印证。</p>
+<p><strong>追问要点：</strong>先建立 Compute-bound / Bandwidth-bound / Latency 相关假设，再选择相应指标。首页 Memory Throughput 不能直接等同 HBM 带宽。</p>
 </details>
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>工具概览 2 · NCU 具体看什么，怎么判断？</strong></summary>
-<p><strong>面试简答：</strong>我会先通过 Speed of Light 和 Roofline 判断热点 Kernel 是偏计算、偏访存，还是整体利用率偏低，然后结合 Launch、Occupancy、Scheduler 和 Memory Workload 找可能的限制。具体优化方向需要再通过对照实验和端到端测试验证。</p>
-<table><thead><tr><th>观察项</th><th>怎么看</th><th>可能的分析方向</th></tr></thead><tbody>
-<tr><td>Speed of Light / Roofline</td><td>SM 与 Memory 吞吐，算术强度对应的性能位置</td><td>GEMM 关注计算管线，RoPE 或 Pack 关注数据搬运。首页 Memory Throughput 不直接等于 HBM 带宽，要进一步看 DRAM、L2。</td></tr>
-<tr><td>Launch Statistics</td><td>Grid、Block、寄存器、Shared Memory、Waves</td><td>Grid 太小可能覆盖不了所有 SM；寄存器或共享内存较高可能限制驻留。结合实际 Shape 判断。</td></tr>
-<tr><td>Occupancy</td><td>理论和实际驻留 Warp 占比，以及资源限制项</td><td>低占用可能降低延迟隐藏能力。融合与流水线也会增加资源消耗，需结合耗时和调度器判断。</td></tr>
-<tr><td>Scheduler / Warp Stall</td><td>Active、Eligible、Issued，以及访存依赖、同步等等待</td><td>可发射 Warp 少且发射空闲时，再看等待原因。Stall 采样是定位线索，需要结合代码与其他指标。</td></tr>
-<tr><td>Memory Workload</td><td>DRAM / L2 吞吐、缓存命中、访存合并、Shared Memory 冲突</td><td>检查 Pack 访问粒度、数据复用或融合前后流量变化。带宽低也可能是延迟、并行度或其他限制。</td></tr>
-<tr><td>指令与寄存器</td><td>Tensor 管线活动、指令分布和可能的 Spill</td><td>分析 GEMM 是否有效使用矩阵计算管线，或融合后的寄存器压力。Local Memory 访问需要结合编译结果判断是否由 Spill 引起。</td></tr>
-</tbody></table>
-<p><strong>关于 AI 辅助：</strong>可以用 AI 汇总报告、生成统计脚本和提出排查假设。自己需要确认采集口径、负载代表性、指标含义和前后对照，并用实际数据验证结论。</p>
+<details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>12 · Roofline 如何解释 Prefill、Decode 和算子融合？</strong></summary>
+<p><strong>口述回答：</strong>算术强度是 FLOPs 除以搬运字节数，Roofline 的性能上界由峰值算力与算术强度乘带宽中较小的一项决定。Decode 的小 Batch 线性层权重复用通常较少，增加 Batch 或 Verify 位置数可能提高 GEMM 的算术强度；Prefill 的矩阵规模更大，更可能靠近计算受限区。RoPE 和 FP8 Quant 等融合则常减少中间张量读写，提高有效数据复用。实际还要看对应存储层和测得的吞吐。</p>
+<p><strong>追问要点：</strong>计算更多位置可能提高算力利用率，但也会增加工作量。MoE 要按每个 Expert 的 Token 数来考虑 GEMM，不能只看全局 Batch。</p>
 </details>
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>06 · Nsys 和 NCU 怎么配合？</strong></summary>
-<p><strong>参考回答：</strong>先在真实负载下用 Nsys 看 CPU 调度、GPU 时间线、通信重叠和各 Rank 的表现，再结合 Kernel 调用次数、累计耗时及代表性配置筛选热点。针对值得优化的 Kernel，用 NCU 观察资源使用、计算和访存等指标。最后回到服务压测验证收益。Kernel 时间之和可能包含跨 Stream 重叠，不能直接当作端到端关键路径时间。</p>
+<details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>13 · Occupancy 在衡量什么？怎么计算，越高越好吗？</strong></summary>
+<p><strong>口述回答：</strong>它衡量一个 SM 的驻留 Warp 数占架构最大驻留 Warp 数的比例。理论值由 Block 大小、寄存器、Shared Memory 和硬件驻留限制共同决定。例如 H100 的上限是 64 个 Warp；256 线程 Block 包含 8 个 Warp，每线程 40 个寄存器时，按 65,536 个寄存器的容量和简化分配规则最多驻留 6 个 Block，理论值为 75%。实际 Occupancy 还受 Grid 和执行过程影响。</p>
+<p><strong>追问要点：</strong>Occupancy 是延迟隐藏的条件之一。同样的寄存器用量，1024 线程 Block 可能只驻留一个 Block，理论值变为 50%。减少寄存器可能失去复用或产生 Spill；大 Tile 与流水线即使降低 Occupancy 也可能缩短耗时。</p>
 </details>
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>07 · 为什么要做 Microbenchmark？</strong></summary>
-<p><strong>参考回答：</strong>独立测试让我们固定 Shape、Dtype、布局和路由分布，隔离变量，方便重复实验和参数扫描。可以复用 DeepGEMM 的多卡测试，或针对真实调用构造测试。Nsys 通常不能恢复完整 Tensor 输入，需要结合运行日志、源码和配置打印。独立测试仍执行真实 Kernel，但缓存、竞争和路由可能与服务不同，因此需要回到真实负载复验。</p>
+<details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>14 · Warp 的 Active、Eligible、Issued 和 Stall 怎样串起来？</strong></summary>
+<p><strong>口述回答：</strong>Active 表示 Warp 已在 SM 驻留，Eligible 表示满足发射条件，Issued 表示被调度器选中执行指令。如果一个 Warp 在等访存或计算结果，调度器可以让另一个 Warp 先执行，这就是延迟隐藏。因此我会先看 Issue Active 和 Eligible Warp，确认调度器是否经常没活可发射，再按需要看 Warp Stall。高 Occupancy 仍可能因为大量 Warp 等待相同依赖而利用率很低。</p>
+<p><strong>追问要点：</strong>Long Scoreboard 常指向 L1TEX 路径的访问依赖，Barrier 指向同步等待，Not Selected 可能只是其他就绪 Warp 被选择。单看 Stall 排名不足以说明性能瓶颈。</p>
 </details>
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>08 · V4.1 的 EPLB 实验如何说明性能归因？</strong></summary>
-<p><strong>参考回答：</strong>在 V4.1-Flash 真实 64K、C32 工作负载下，以同一基线比较，模拟均衡路由约 +1.01%，离线 frozen r0 约 +0.95%，离线布局加 dynamic dispatch 与 r32 约 +1.02%，在线 EPLB 约 -3.77%。模拟均衡是参考对照，不能直接作为可部署策略。这个实验说明应分别衡量布局收益、路由分布和在线重排成本，具体结论限于当时的负载和配置。</p>
+<details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>15 · EPLB 为什么负载均衡了，服务吞吐可能还是掉？</strong></summary>
+<p><strong>口述回答：</strong>早期 V4-Pro 我先对照 EPLB 的开关、静态/动态 Dispatch 与冗余，借助 Nsys 看 MegaMoE 和新增重排通信；V4.1 则进一步分离了离线布局、模拟均衡路由和在线重排。真实 64K/C32 中，Frozen r0 的 Rank CV 从 0.149 降至 0.047，MegaMoE 平均耗时下降约 4.42%，但输入吞吐只提升约 0.95%；Online 配置下降约 3.77%。</p>
+<p><strong>追问要点：</strong>逻辑路由 → 物理 Rank 负载 → Tile/Padding 后的实际工作 → 计算通信 → 服务指标。还要结合重排频率和权重迁移成本。模拟均衡是诊断参照，单点数据不能当严格上界，也不能把不同测量窗口当一组因果分解。</p>
 </details>
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>09 · 如何从单算子收益走到服务验证？</strong></summary>
-<p><strong>参考回答：</strong>在 Kimi DCP Pack 优化中，先用独立测试对照参考实现，覆盖不同数据类型和形状，再用真实服务的 Nsys 稳态窗口比较。该次实测中单层 Pack 约从 15.0 μs 降到 6.9 μs，按 24 层累计约从 0.361 ms 降到 0.164 ms。这是 Pack 耗时的改善，端到端吞吐和延迟仍应独立测量。</p>
+<details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>16 · 举一个从热点到验证的具体 Kernel 优化案例。</strong></summary>
+<p><strong>口述回答：</strong>Kimi 的 DCP Pack 是个例子。我先做独立测试，发现优化前 D=128 到 D=512 的耗时接近，约 14.01 到 14.44 μs，因此固定程序数相关开销是值得优先验证的方向。调整 Pack 的程序划分后，D=512 的 Microbenchmark 约 5.35 μs；再回到真实服务用 Nsys 对比，单层 15.0 降到 6.9 μs，每步累计 0.361 降到 0.164 ms。</p>
+<p><strong>追问要点：</strong>对应公开 PR #49455。先验证正确性，再比较独立算子与真实服务。重复读取 Buffer 可能命中 L2，因此 Microbench 加速不直接代表 HBM 带宽或端到端 TPS 的提升。</p>
 </details>
 </div>
 </details>
@@ -631,58 +626,138 @@ DeepEP V1 Low-Latency 中类似 num_max_dispatch_tokens_per_rank 的容量参数
 这种 Runtime 耦合也解释了为什么非均匀 speculative verify 可能暴露底层 Kernel 或通信正确性问题，但不能仅因为某个问题在投机路径中出现就归因于投机算法本身。参见 [DSpark 与 Runtime Correctness](/blog/2026/11/24/dspark-sps-runtime-correctness/)。
 
 <div class="focus-kicker">PROFILING / SYSTEM TO KERNEL</div>
-<h2 id="profiling" class="focus-chapter">从 Nsys 到 NCU：怎样把性能问题定位到算子</h2>
-<p class="focus-chapter-deck">以真实负载确定优化目标，用独立测试控制变量，再回到服务验证收益。</p>
+<h2 id="profiling" class="focus-chapter">从 Nsys 到 NCU：如何解释推理系统的性能瓶颈</h2>
+<p class="focus-chapter-deck">从真实请求出发，找到影响服务性能的执行路径，复现有代表性的 Kernel，再用硬件指标与对照实验解释原因。</p>
 
-### 先用 Benchmark 明确问题
+### 系统性能与算子性能，两者怎样联系起来？
 
-先固定模型、输入输出长度、并发和并行配置，记录吞吐、TTFT、TPOT 与尾延迟。Prefill 和 Decode 的计算规模与访存行为不同，需要分别选择有代表性的负载。工具采集也会增加开销，性能结论应回到不带 profiler 的重复测试确认。
+在 SGLang 中，一个 Forward Step 包含调度、Attention、专家路由、跨卡通信以及大量 GPU Kernel。它们还可能在不同 CUDA Stream 上并行执行。端到端 TPS 下降时，仅凭某个算子耗时或 GPU 利用率，很难确定究竟是哪一部分限制了性能。
 
-### Nsys：观察完整执行过程
+我的分析习惯是先建立真实负载下的性能基线，再将问题逐层缩小。Prefill 重点观察输入吞吐和 TTFT，Decode 更关注输出吞吐、TPOT 与尾延迟。模型、输入输出长度、请求供给、并发、并行策略和缓存配置需要保持一致，否则很难区分优化收益与工作负载变化。
 
-Nsight Systems 把 CPU、CUDA API、GPU Stream、Kernel 和通信放在时间线上，适合回答时间花在哪里，以及不同任务有没有重叠。
+~~~text
+真实服务 Benchmark（TPS / TTFT / TPOT / P99）
+  → Nsys 时间线与统计（CPU / GPU / 多 Rank）
+  → 筛选热点及代表性 Shape
+  → 复用或构造 Microbenchmark
+  → NCU 分析硬件限制，设计对照实验
+  → 正确性与组件性能验证
+  → 回到完整服务，检验 Goodput 和关键路径收益
+~~~
 
-| 观察对象 | 关注什么 | 可以提出什么假设 |
+这条路径也解释了 Nsight Systems 与 Nsight Compute 的分工。前者观察完整系统中的执行关系，后者分析特定 Kernel 的硬件行为。Microbenchmark 则提供一个更容易控制变量的实验环境，两种工具都可以在其中使用。
+
+### Nsys：从时间线找到值得优化的对象
+
+打开 Nsys 报告时，我通常先看 GPU 的执行是否连续、各 Rank 是否同步推进以及计算与通信是否存在明显的等待。接着再以 Kernel 名称、调用配置、次数和耗时聚合数据。GUI 适合观察执行依赖和局部异常，SQLite/CSV 或统计脚本更适合处理大量 Forward Step、多个 Rank 和重复实验。
+
+| 观察对象 | 主要信息 | 实际分析问题 |
 | --- | --- | --- |
-| CPU 与 CUDA API | 调度、Launch 和同步调用 | GPU 空隙是否与提交延迟或同步等待有关 |
-| GPU Stream | Kernel 时长、空隙、不同 Stream 重叠 | Decode 小算子是否存在明显 Launch Gap |
-| Kernel 统计 | 调用次数、单次和累计耗时 | 哪些频繁出现的算子值得优化 |
-| NCCL 与多 Rank | 通信时间、跨卡到达时间、计算通信重叠 | 通信是否处于关键路径，是否有慢 Rank |
-| 内存拷贝与 NVTX | 数据传输和模型阶段标记 | KV 传输是否被覆盖，热点属于哪一层 |
-| GPU Metrics | 支持时采样 SM、Tensor、DRAM 等活动 | 某时间段的硬件活动如何变化 |
+| CPU Threads / CUDA API | Scheduler、Launch、同步、API 耗时 | GPU 没有新任务时，CPU 是否还在构造 Batch、等待同步或提交 Kernel？ |
+| GPU Timeline / Stream | Kernel 开始结束时间、间隙与跨 Stream 重叠 | Decode 是否存在大量小 Kernel 间隙？CUDA Graph 是否缩短了提交路径？ |
+| Kernel Statistics | 实例数、均值、尾部、累计耗时、Launch 配置 | 哪个热点反复出现？异常长尾与稳定慢是否属于同一问题？ |
+| NCCL / 多 Rank | AllReduce、All-to-All、SendRecv、各卡到达时间 | EP 通信是否拖慢 Step？慢 Rank 是否使其他 Rank 在通信阶段等待？ |
+| Memcpy / NVTX | H2D、D2H、P2P 拷贝与阶段标记 | KV 迁移或数据传输处于哪个阶段？是否能被其他计算覆盖？ |
+| GPU Metrics | SM Active、Tensor Active、DRAM、互联活动 | 在设备和采集设置支持时，观察连续时间段中的硬件活动变化。 |
 
-Kernel 时间相加可能包含跨 Stream 重叠，不能直接等同于端到端耗时。NCCL Kernel 较长也可能包含等待其他 Rank。GPU Util 或 SM Active 较高，只能说明设备或 SM 存在活动，仍需要结合 Tensor 和带宽判断有效工作。
+这里需要分清两个统计口径。Kernel Duration 求和用于量化工作量或热点分布；GPU Busy 更适合对单卡执行区间取并集后除以观测窗口。例如两个 Stream 上各有一个 Kernel，耗时 10 μs 和 8 μs，重叠 5 μs，累计 Kernel Time 是 18 μs，忙碌区间只有 13 μs。即使 GPU Busy 接近 100%，仍可能存在 Kernel 内部等待，系统也可能被低效计算占据。
 
-### 用 Microbenchmark 隔离变量
+同样，某个 NCCL Kernel 持续很长时间，可能是实际的数据传输，也可能是较快的 Rank 提前到达后等待其他 Rank。MegaMoE 将通信与计算融合以后，独立通信 Kernel 的占比更难直接解释。可以结合多卡时间线、输入分布、硬件采样以及有明确变量的对照，逐步排除不同解释。
 
-从 Nsys 的调用频率、累计耗时、配置和时间线筛选代表性热点，再结合模型调用代码、配置打印或必要的运行时记录确定输入 Shape、Dtype、布局和路由分布。普通 Nsys trace 通常不能还原完整输入张量或专家路由。
+热点选择不能只看最大耗时。一个每层执行、每步重复的 Kernel 即使单次只有十几微秒，也可能比偶发的百微秒异常更值得优化。以早期 V4-Pro 的研究为例，长上下文 Prefill 中同一 MegaMoE 实现可能因分块和每 Rank 的 Token 数形成多个调用配置。通过 Nsys 的配置和调用次数，再结合 DeepGEMM 的配置打印，先选取稳态高频 Shape，过饱和与长尾则另行研究。这样可以避免用某一次极端调用代表整个模型。
 
-独立测试可以复用 DeepGEMM 的多卡测试，也可以按实际调用构造。它在真实 GPU 上执行目标 Kernel，让输入和配置更可控，便于正确性验证、重复测量和参数扫描。独立环境的缓存、竞争和路由可能与线上不同，因此组件收益需要回到完整服务复验。
+### Microbenchmark：把问题变成可以控制的实验
 
-### NCU：分析 Kernel 内部
+完整模型运行时，动态 Batch、缓存命中、路由、调度、并行通信都会改变 Kernel 的实际负载。即使两次测试设置了相同的请求并发，每个 Step 中真正参与 Forward 的 Token 数与每个 Expert 分到的工作量也可能不同。此时单看端到端的变化，很难确认某个 Kernel 优化是否有效。
 
-Nsight Compute 分析选定 Kernel 的硬件执行情况。先从总体吞吐建立假设，再选择相关指标深入。
+Microbenchmark 的作用是缩小实验范围。将热点 Kernel 或一个完整的计算通信模块单独调用，在相同 Shape、Dtype、Stride、布局、路由分布和实现下建立基线，再只修改要验证的变量，例如 Tile、Pipeline Stage、访问粒度或专家分布。这样有三个直接收益：
 
-| 模块 | 主要看什么 | 如何使用 |
+- **复现输入**：可以固定真实服务中具有代表性的计算规模，重复测量同一对象。
+- **隔离变量**：例如比较两种 Pack 实现时保持输入和结果一致，或在 MoE 中固定逻辑路由，只改变专家物理布局。
+- **降低测试成本**：不必为每个 Tile 或 Batch 候选重启完整模型，可以做更多参数扫描，并定向采集 NCU 指标。
+
+具体有三种做法。已有官方测试时，优先复用算子库的 Benchmark；缺少对应测试时，依据真实调用构造独立脚本；需要保留真实上下文时，在原程序中通过 Kernel 名称和调用范围定向采集 NCU。Nsys 可以给出 Kernel 名称、Grid/Block、执行时长等信息，但通常不保存完整 Tensor 内容、Stride 或路由分布，因此需要结合源码、配置日志或必要的输入记录才能重建负载。
+
+对 DeepGEMM 的 MegaMoE，独立 Benchmark 仍然需要多 Rank 协同执行。可以直接参考仓库中的 [test_mega_moe.py](https://github.com/deepseek-ai/DeepGEMM/blob/main/tests/test_mega_moe.py) 和 [run_ncu_mega_moe.sh](https://github.com/deepseek-ai/DeepGEMM/blob/main/scripts/run_ncu_mega_moe.sh)。它们保留了分布式融合算子的真实计算与通信路径，无需启动完整 Serving。对于单个 RoPE、量化或 Pack Kernel，则通常只需构造必要张量并调用相同的实现。
+
+NCU 能在符合条件的完整应用中定向分析 Kernel，不过硬件计数器采集可能需要 Replay，影响原本的并发关系和测量成本。分布式 Kernel 还需要考虑各 Rank 的协同。因此，大模型场景下常用 Nsys 观察原始执行，再用 Microbenchmark 承载 NCU 的深入分析。组件计时也应关注预热、同步、缓存状态与测量窗口。重复读取同一 Buffer 的 CUDA Graph 测试可能主要受 L2 命中支持，不能直接当成 HBM 带宽测试。
+
+### NCU：从 Roofline 建立假设，再看具体指标
+
+Nsight Compute 的价值在于把 Kernel 的耗时进一步联系到计算管线、访存、资源分配和指令发射。实际分析时，没有必要对每一个 Kernel 都完整采集所有计数器。我会先看总体瓶颈，再根据算子的功能选择相关模块。
+
+| NCU 模块 | 主要指标 | 用途 |
 | --- | --- | --- |
-| Speed of Light / Roofline | SM、存储吞吐和算术强度 | 初步判断偏计算、偏访存，或两者利用率都不高 |
-| Launch Statistics | Grid、Block、寄存器、Shared Memory、Waves | 检查并行规模以及资源约束 |
-| Occupancy | 理论和实际驻留 Warp 的比例 | 结合资源限制判断隐藏延迟的能力 |
-| Scheduler / Warp Stall | 可发射 Warp、发射活动、依赖和同步等待 | 调度器缺少可执行工作时，进一步定位等待原因 |
-| Memory Workload | DRAM、L2、缓存命中、访问合并及共享内存冲突 | 分析搬运量、数据复用和访问效率 |
-| 指令与寄存器 | Tensor 管线、指令分布和可能的 Spill | 判断计算管线使用及寄存器压力 |
+| Speed of Light / Roofline | SM Throughput、Memory Throughput、Arithmetic Intensity | 初步判断计算、带宽限制以及距离理论性能上界的差距 |
+| Launch Statistics | Grid、Block、Waves per SM、Registers/Thread、Shared Memory | 判断工作量是否足以覆盖 SM，以及每 Block 的资源成本 |
+| Occupancy | Theoretical / Achieved Occupancy、各资源限制 | 判断能驻留多少 Warp 以及理论与实际执行的差距 |
+| Scheduler Statistics / Warp State | Active、Eligible、Issued、Issue Active、Stall Reasons | 判断指令发射是否缺少就绪 Warp，进一步分析访存依赖或同步等待 |
+| Memory Workload Analysis | DRAM / L2 流量与吞吐、命中率、Sectors/Request、Shared Memory Bank Conflict | 判断搬运量、数据复用、访存合并与实际带宽 |
+| Compute Workload / Source | Tensor 管线、指令分布、Local Memory 与 Spill 线索 | 确认计算资源的使用方式，必要时结合源码、编译信息深入分析 |
 
-Roofline 中的算术强度是计算量与对应数据搬运量之比。GEMM 增大计算规模后可能提高权重复用，Pack 和逐元素算子则常需要关注访存。首页的 Memory Throughput 不直接等于 HBM 带宽，具体还要看 DRAM 与 L2 指标。工具结果提供分析线索，仍需通过对照测试验证原因。
+**Roofline 与算术强度。** 算术强度（Arithmetic Intensity）描述每搬运一个字节的数据能完成多少次浮点运算。以对应存储层的带宽 BW 和计算峰值 P_peak 表示，简化模型为：
 
-Occupancy 描述的是驻留 Warp 数量。以 H100 为例，一个 SM 最多驻留 64 个 Warp。如果资源只允许一个 512 线程 Block 驻留，即 16 个 Warp，理论 Occupancy 为 25%。更多驻留 Warp 可以帮助隐藏延迟，但大 Tile、数据复用和流水线也会消耗寄存器与共享内存，因此要结合实际耗时、调度器和吞吐共同判断。
+~~~text
+AI = FLOPs / Bytes
+P_attainable ≤ min(P_peak, AI × BW)
+~~~
 
-### 回到 EPLB 与实际收益
+当 AI 较低时，理论性能可能受到带宽限制；当 AI 足够高时，峰值算力成为上限。例如 Decode 线性层的 Batch 较小时，读取大量权重只做较少计算；Prefill 或增加有效 Batch 后，权重被更多位置复用，GEMM 更可能进入计算受限区域。逐元素算子融合则常通过减少中间张量落入显存来降低实际搬运量。
 
-V4.1-Flash 的真实 64K、C32 对照中，模拟均衡路由约 +1.01%，离线 frozen r0 约 +0.95%，离线布局配合 dynamic dispatch 和 r32 约 +1.02%，在线 EPLB 约 -3.77%。这些结果属于当时的负载与配置，模拟均衡是参考对照。分析时需要分别评估专家分布、布局收益以及在线重排开销，不能只根据负载更均衡判断服务一定更快。
+Roofline 表明潜在的优化方向。实际性能如果离两个上限都很远，还需要排查 Grid 规模、访存延迟、指令依赖、同步和资源竞争。NCU 首页的 Memory Throughput 涉及存储系统相关管线，判断 HBM 是否饱和应进一步看 DRAM 指标。对于 Expert GEMM，还应使用每个专家实际收到的 Token 数理解矩阵规模。
 
-独立算子验证也可以和服务测量互相印证。Kimi 的 DCP Pack 测试先比较正确性与不同形状，再在服务稳态窗口用 Nsys 观察，单层 Pack 由约 15.0 μs 降至 6.9 μs。这个数字描述的是 Pack 的改善，端到端延迟和吞吐需要单独测量。
+#### SM、Warp 与 Occupancy
 
-实际分析可以借助 AI 整理 trace、编写统计脚本和提出假设。实验口径、输入代表性、指标含义与结果复核仍需由分析者确认。
+Kernel 的 Grid 由若干 Block 组成，Block 分配到 SM，NVIDIA GPU 的每个 Warp 通常包含 32 个线程。SM 可以同时驻留多个 Block；每个 Block 需要寄存器、Shared Memory 和 Warp 等资源。可同时驻留的 Block 数受这些资源上限及硬件 Block 数限制。
+
+以 H100 的理论配置为例，一个 SM 最多 64 个 Warp、65,536 个 32-bit 寄存器。假设每 Block 256 个线程、每线程 40 个寄存器，且其他限制不更严格：
+
+~~~text
+Warps per Block = 256 / 32 = 8
+Registers per Block = 256 × 40 = 10,240
+Resident Blocks = floor(65,536 / 10,240) = 6
+Theoretical Occupancy = 6 × 8 / 64 = 75%
+~~~
+
+如果每 Block 改为 1024 个线程，同样的寄存器用量下只能驻留一个 Block，对应 32 个 Warp，理论 Occupancy 为 50%。这说明资源分配和 Block 取整会产生台阶；实际分配还受寄存器粒度及架构限制，应以工具结果为准。
+
+理论 Occupancy 由配置和资源约束决定，Achieved Occupancy 则反映执行过程中实际驻留情况。Grid 规模不足、尾部波次和工作量分布都可能造成实际值低于理论值。Occupancy 的价值在于给 Warp Scheduler 提供隐藏延迟的机会。一个 Warp 等待访存时，调度器可以发射其他准备好的 Warp 的指令。Active Warp 表示已驻留，Eligible Warp 表示满足发射条件，Issued Warp 表示被选中发射。若 Active 很多而 Eligible 很少，且 Issue Active 偏低，才更需要查看 Stall 原因，例如数据依赖或同步等待。
+
+高 Occupancy 也不保证高吞吐。GEMM 为了实现大 Tile、数据复用和多级 Pipeline，可能主动使用更多寄存器和 Shared Memory；即使理论 Occupancy 下降，Kernel 仍可能更快。压低寄存器也可能造成 Spill，或者受到 Shared Memory 的另一个限制而无法增加驻留 Block。最终更重要的是有效计算、数据搬运效率和执行时间。
+
+#### GPU 利用率为什么不能只看一个数字？
+
+| 指标 | 描述的对象 |
+| --- | --- |
+| GPU Util / GPU Busy | 采样或统计窗口内 GPU 存在执行活动的时间 |
+| SM Active（Nsys） | SM 存在驻留 Warp 的周期比例 |
+| Occupancy（NCU） | SM 的 Warp 驻留程度 |
+| Issue Active / Eligible Warps（NCU） | 调度器发射指令的活动和就绪程度 |
+| Tensor Active / Tensor Throughput | Tensor 计算管线的实际活动或吞吐 |
+| DRAM Throughput | 显存数据读写吞吐 |
+| MFU | 有效模型 FLOPs 相对所选硬件计算峰值的比例 |
+
+这些指标处于不同层次，数值可以同时出现 GPU Busy 很高、Occupancy 较低、Tensor 活动很低且 DRAM 繁忙的情况。也可能出现 SM Active 很高但 Tensor、链路和存储吞吐偏低的阶段，提示需要进一步分析等待或控制逻辑。硬件采样与计数器可用性取决于设备和工具版本，不能凭一个活动指标直接判定具体源码阶段。
+
+### 应用一：从 V4-Pro 的热点到 V4.1-Flash 的 EPLB 归因
+
+早期 V4-Pro 的研究主要关注 EPLB 开关、冗余专家与 Dispatch 配置对吞吐的影响。Nsys 可以找到 MegaMoE 热点，以及专家重排带来的通信和执行等待；独立的 DeepGEMM 多卡测试则便于进一步考察融合算子的资源约束与不同负载下的表现。但如果只比较“开 EPLB 与关 EPLB”，布局收益、路由差异、在线规划和权重迁移会被混合在一起。
+
+V4.1 的后续实验将问题拆得更细。真实 64K/C32 对照中，Frozen static r0 的 Rank CV 从 0.149 降至 0.047，MegaMoE 平均耗时从 7512 μs 降至 7180 μs，服务输入吞吐仅提升 0.95%；模拟均衡路由约提升 1.01%，离线布局配合 dynamic dispatch/r32 约提升 1.02%，在线 EPLB 则降低 3.77%。
+
+这几组实验各自回答不同的问题。Frozen 布局旨在观察稳定物理布局的收益，模拟均衡提供受控路由分布下的性能参照，Online 则包含布局更新等运行时成本。CV、实际 Tile 工作量、组件耗时、通信时间和端到端吞吐需要分别测量。这里的多层指标来自各自的统计窗口，模拟均衡也会改变模型路由，不能将其视为严格的性能上界或可部署策略。
+
+### 应用二：Kimi DCP Pack 的单算子与服务验证
+
+一个更直接的 Microbenchmark 案例来自 [SGLang PR #49455](https://github.com/sgl-project/sglang/pull/49455)。对 DCP All-to-All 的 Pack Kernel，先关注实际访问布局和程序划分方式，再设计只改变数据维度的测试。
+
+公开 PR 中的优化前 CUDA Graph Replay 测试发现，D=128 与 D=512 的单层耗时分别约为 14.01 μs、14.44 μs。数据维度变化较大，但耗时接近，因此优先研究 program 数量和调度开销等固定成本，比直接假设 HBM 带宽饱和更有依据。将 Pack 的工作组织调整为按 peer 的发送槽位处理后，D=512 的独立测试降至约 5.35 μs，并覆盖不同 Dtype、Shape 的正确性验证。回到服务 Nsys 对照，单层 Pack 从 15.0 μs 降至 6.9 μs，每步相关累计时间从 0.361 ms 降至 0.164 ms。
+
+这正体现了性能分析的关键过程：先用对照确认优化假设，再在真实调用环境中观察收益。独立测试重复读取相同 Buffer，缓存条件与服务不同，因此两者的绝对耗时有差异很正常。Pack 局部收益也需要继续结合通信、Step 延迟和完整服务吞吐评估。
+
+日常使用 AI 整理 Profile、生成 SQL 或 Python 统计脚本、解释计数器时，我更关注实验设计和判断依据是否成立。哪些指标能够支持假设，哪些只能提供排查线索，哪些需要重新采集数据，最终必须能用实际对照和正确性测试说明。
+
+相关工具可参考 [Nsight Systems User Guide](https://docs.nvidia.com/nsight-systems/UserGuide/index.html)、[Nsight Compute Profiling Guide](https://docs.nvidia.com/nsight-compute/ProfilingGuide/index.html) 与 [Hopper Tuning Guide](https://docs.nvidia.com/cuda/hopper-tuning-guide/index.html)。
 
 <div class="focus-kicker">05 / SYSTEM DESIGN</div>
 <h2 id="part-v" class="focus-chapter">部署选型：从组件优化到系统收益</h2>
@@ -739,5 +814,7 @@ MoE Serving 的完整优化链不是“开 DeepEP、开 EPLB、开 MegaMoE”这
 - [MLSys 2026 — Demystifying the Mixture of Experts Serving Tax](https://mlsys.org/virtual/2026/oral/3764)
 - [DeepInfer — Inference Deployment Q&A](https://github.com/deepseek-ai/DeepInfer/blob/main/doc/inference_deployment_qa.md)
 - [DeepSpeed AutoEP](https://github.com/deepspeedai/DeepSpeed/blob/master/docs/code-docs/source/autoep.rst)
+- [NVIDIA Nsight Systems User Guide](https://docs.nvidia.com/nsight-systems/UserGuide/index.html) · [Nsight Compute Profiling Guide](https://docs.nvidia.com/nsight-compute/ProfilingGuide/index.html) · [Hopper Tuning Guide](https://docs.nvidia.com/cuda/hopper-tuning-guide/index.html)
+- [SGLang PR #49455 — DCP pack optimization](https://github.com/sgl-project/sglang/pull/49455)
 
-实验边界：本文仅使用 RFC 的已公开数值。两次 V4.1 实验的部署版本、统计窗口与测量口径分别保留。未公开原始日志、容器摘要和未确认的内部配置不作为可复现证据；所有机制示意图为原创重绘。
+实验边界：V4.1 部分仅使用 RFC 的已公开数值，DCP Pack 案例取自公开 PR #49455，早期 V4-Pro 仅作方法回顾。两次 V4.1 实验的部署版本、统计窗口与测量口径分别保留。未公开原始日志、容器摘要和未确认的内部配置不作为可复现证据；所有机制示意图为原创重绘。
