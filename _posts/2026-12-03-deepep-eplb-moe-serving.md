@@ -12,7 +12,7 @@ permalink: /blog/2026/12/03/deepep-eplb-moe-serving/
 
 <!-- infra-review-start -->
 <details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
-<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 9 个问题（点击展开）</summary>
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 基础与项目 14 题（点击展开）</summary>
 <div style="padding-top:8px">
 <p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>专家并行与通信</strong></summary>
@@ -48,6 +48,21 @@ permalink: /blog/2026/12/03/deepep-eplb-moe-serving/
 </details>
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>Profiling 与实验设计</strong></summary>
 <div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>基础 1 · Nsys、NCU 和 Microbenchmark 分别是什么？</strong></summary>
+<p><strong>参考回答：</strong>Nsys 记录 CPU、GPU 和通信的时间线，帮助定位执行间隙、热点以及计算通信重叠。NCU 分析选定 Kernel 的硬件执行情况，例如寄存器、共享内存、调度器和存储吞吐。Microbenchmark 是隔离目标工作负载的测试方法，可用 CUDA Event 计时，也可配合 Nsys 或 NCU。三者可以配合使用。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>基础 2 · SM、Block 和 Warp 的关系是什么？</strong></summary>
+<p><strong>参考回答：</strong>GPU 由多个 SM 组成，Kernel 的 Grid 包含多个 Block，Block 被分配到 SM 驻留并执行。在 NVIDIA GPU 上，一个 Warp 通常由 32 个线程组成，是调度器发射指令的基本单位。一个 SM 可以驻留多个 Block 和 Warp，具体数量受到硬件上限、寄存器及共享内存等资源约束。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>基础 3 · Occupancy 是什么，为什么不是越高越好？</strong></summary>
+<p><strong>参考回答：</strong>Occupancy 衡量 SM 的驻留 Warp 数与硬件允许的最大驻留 Warp 数之比。理论值由 Block 大小、寄存器、共享内存等限制共同决定，实际值则反映执行过程中的平均驻留情况。以 H100 为例，一个 SM 最多 64 个 Warp，若资源限制使它只能驻留一个 512 线程 Block，即 16 个 Warp，理论 Occupancy 为 25%。更多驻留 Warp 有助于隐藏访存和指令延迟，但不能保证执行效率。大 Tile、流水线和数据复用有时会占用更多资源，使 Occupancy 下降却让 Kernel 更快。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>基础 4 · Active、Eligible、Issued 和 Warp Stall 有什么关系？</strong></summary>
+<p><strong>参考回答：</strong>Active Warp 已驻留在 SM，Eligible Warp 的依赖已满足、可以被调度，Issued Warp 则在当前周期被选中发射指令。Warp 可能等待访存、计算依赖或同步。分析时先看调度器是否缺少可发射 Warp，再看 Stall 原因。Occupancy 高只表示驻留 Warp 多，不能证明它们都在执行有效计算。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>基础 5 · Roofline、带宽和算术强度怎么判断瓶颈？</strong></summary>
+<p><strong>参考回答：</strong>算术强度是计算量与数据搬运量之比，Roofline 用算术强度、带宽和峰值算力估计性能上界。低算术强度的算子可能受访存带宽限制，提高数据复用或减少中间张量读写可能有效。高算术强度的 GEMM 可能更接近计算吞吐上限。实际还要看对应存储层、访存延迟、输入规模和硬件利用率，不能仅凭理论模型定论。</p>
+</details>
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>06 · Nsys 和 NCU 怎么配合？</strong></summary>
 <p><strong>参考回答：</strong>先在真实负载下用 Nsys 看 CPU 调度、GPU 时间线、通信重叠和各 Rank 的表现，再结合 Kernel 调用次数、累计耗时及代表性配置筛选热点。针对值得优化的 Kernel，用 NCU 观察资源使用、计算和访存等指标。最后回到服务压测验证收益。Kernel 时间之和可能包含跨 Stream 重叠，不能直接当作端到端关键路径时间。</p>
 </details>
