@@ -12,7 +12,7 @@ permalink: /blog/2026/12/03/deepep-eplb-moe-serving/
 
 <!-- infra-review-start -->
 <details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
-<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 基础与项目 14 题（点击展开）</summary>
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 基础与项目 16 题（点击展开）</summary>
 <div style="padding-top:8px">
 <p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>专家并行与通信</strong></summary>
@@ -62,6 +62,13 @@ permalink: /blog/2026/12/03/deepep-eplb-moe-serving/
 </details>
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>基础 5 · Roofline、带宽和算术强度怎么判断瓶颈？</strong></summary>
 <p><strong>参考回答：</strong>算术强度是计算量与数据搬运量之比，Roofline 用算术强度、带宽和峰值算力估计性能上界。低算术强度的算子可能受访存带宽限制，提高数据复用或减少中间张量读写可能有效。高算术强度的 GEMM 可能更接近计算吞吐上限。实际还要看对应存储层、访存延迟、输入规模和硬件利用率，不能仅凭理论模型定论。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>工具概览 1 · 用 Nsys 主要看哪些信息？</strong></summary>
+<p><strong>参考回答：</strong>我会结合 CPU 线程与 CUDA API 看调度、同步和 Launch 开销，结合 GPU Stream 时间线看 Kernel 执行、空隙和重叠，再看 NCCL 通信、内存拷贝以及多 Rank 的等待。热点统计关注 Kernel 的累计耗时、调用次数、单次耗时和不同配置。NVTX 可以标记模型阶段，GPU Metrics 可在支持的环境中辅助观察 SM、Tensor 和显存带宽随时间的变化。</p>
+<p>判断时结合采集窗口和时间线。Kernel 时间之和可能包含并发重叠，GPU Util 或 SM Active 较高也不能单独说明算力跑满。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>工具概览 2 · 用 NCU 主要看哪些信息？</strong></summary>
+<p><strong>参考回答：</strong>先看 Speed of Light 和 Roofline，初步判断计算吞吐与访存带宽的限制，再看 Launch 配置，包括 Grid、Block、寄存器和 Shared Memory。之后结合 Occupancy、调度器与 Warp Stall 观察延迟隐藏情况，并按需要查看 Tensor Core、DRAM、L2、访存效率及 Spill。具体关注项取决于目标 Kernel 和分析假设，最终以实际耗时及服务收益验证。</p>
 </details>
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>06 · Nsys 和 NCU 怎么配合？</strong></summary>
 <p><strong>参考回答：</strong>先在真实负载下用 Nsys 看 CPU 调度、GPU 时间线、通信重叠和各 Rank 的表现，再结合 Kernel 调用次数、累计耗时及代表性配置筛选热点。针对值得优化的 Kernel，用 NCU 观察资源使用、计算和访存等指标。最后回到服务压测验证收益。Kernel 时间之和可能包含跨 Stream 重叠，不能直接当作端到端关键路径时间。</p>
