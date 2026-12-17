@@ -11,7 +11,7 @@
 **Feihong Guo · 郭飞鸿** — AI Infrastructure / LLM Inference Engineering  
 Zhengzhou University · Baidu AI Cloud AI Infrastructure internship (May–Nov 2026) · SGLang contributor
 
-I benchmarked and tuned **SGLang serving for DeepSeek-V4-Pro, V4.1-Flash and Kimi K3** on H200 与 NVIDIA GPU 平台. I use workload measurements to select hardware and parallel layouts, size Prefill and Decode against a service objective, and trace correctness issues to their runtime cause.
+I benchmarked and tuned **SGLang serving for DeepSeek-V4-Pro, V4.1-Flash and Kimi K3** on H200 and other NVIDIA GPUs. I use workload measurements to select hardware and parallel layouts, size Prefill and Decode against a service objective, and trace correctness issues to their runtime cause.
 
 ### `$ work --focus`
 

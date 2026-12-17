@@ -4,7 +4,7 @@
 
 ## Baidu AI Cloud · AI Infrastructure internship, May–November 2026
 
-- **Serving best practices.** Built reproducible SGLang benchmarks for DeepSeek-V4-Pro, V4.1-Flash and Kimi K3 on H200 与 NVIDIA GPU 平台. Compared input/output lengths, concurrency, parallel layouts, speculation, cache/state pool budgets, and CUDA Graph settings. Used MegaMoE microbenchmarks, nsys and ncu to connect component behavior with serving measurements.
+- **Serving best practices.** Built reproducible SGLang benchmarks for DeepSeek-V4-Pro, V4.1-Flash and Kimi K3 on H200 and other NVIDIA GPUs. Compared input/output lengths, concurrency, parallel layouts, speculation, cache/state pool budgets, and CUDA Graph settings. Used MegaMoE microbenchmarks, nsys and ncu to connect component behavior with serving measurements.
 - **Hardware selection, P/D sizing and deployment economics.** Evaluated throughput, TTFT/TPOT and memory limits at workload-specific operating points. Used per-stage QPS under a target SLO to estimate Prefill/Decode instance ratios and GPU requirements. The results feed comparative cost scenarios and TCO modeling.
 - **Runtime debugging and upstream work.** Used source-level analysis, reproduction, controlled A/B and regression checks to isolate scheduling and memory-lifetime defects. DP health routing and PP tensor lifetime are the two main cases.
 - **Engineering.** Maintained inference images and CI/CD workflows, validated multi-node environments, and automated dependencies, service lifecycle, benchmarking and regression collection.
