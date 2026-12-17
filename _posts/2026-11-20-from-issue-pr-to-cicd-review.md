@@ -2,15 +2,15 @@
 layout: post
 title: "AI Infra 的 CI/CD：从 Issue、PR 到 Agent 质量门禁"
 date: 2026-11-20 09:00:00 +0800
-last_modified_at: 2026-12-09 13:45:00 +0800
+last_modified_at: 2026-12-18 00:00:00 +0800
 lang: zh-CN
-summary: "从 SGLang 开源协作、GPU CI 与 Agent 门禁，到 DVC、Argo、Kubeflow、MLflow、KServe 的模型生命周期；讨论三类流水线如何共享 GPU 调度、独立评测、版本和交付基础设施。"
+summary: "从 SGLang 开源协作、GPU CI 与 Agent 门禁，到 DVC、Argo、Kubeflow、MLflow、KServe 的模型生命周期；讨论三类流水线如何共享 GPU 调度、独立评测、版本和交付基础设施，并补充 Lean / Lachesis 形式化验证。"
 tags: [AI-Infra, CI-CD, SGLang, Testing, Agent, GPU, MLOps]
 ---
 
 <!-- infra-review-start -->
 <details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
-<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 5 个问题（点击展开）</summary>
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 10 个问题（点击展开）</summary>
 <div style="padding-top:8px">
 <p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>昨天面试 · 算子评测</strong></summary>
@@ -44,6 +44,35 @@ tags: [AI-Infra, CI-CD, SGLang, Testing, Agent, GPU, MLOps]
 </details>
 </div>
 </details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>2026-12-18 更新 · Lean 形式化验证与算子 CI/CD</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>06 · Lean 和 Lachesis 分别是什么？为什么选择 PTX？</strong></summary>
+<p><strong>参考回答：</strong>Lean 是定理证明器和函数式语言，检查形式证明；Lachesis 用 Lean 建立 PTX 的线程、访存、同步等语义。CUDA/Triton 等会生成 PTX，所以可以在接近硬件的公开指令层研究并证明特定 Kernel 的性质，而非简单对源代码跑几次样例。</p>
+<p><strong>追问要点：</strong>形式证明不等于执行 kernel，也不是 ptxas 或 GPU 模拟测试；证明针对模型和前提成立。</p>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>07 · 算子的精度测试、压力测试和形式化验证有什么区别？</strong></summary>
+<p><strong>参考回答：</strong>精度测试对照 Reference 检查输出与布局；压力测试增加 Shape、并发及异步时序的观测覆盖；形式证明尝试在给定模型允许的全部执行中证明一个明确性质。真机跑很多次没有错误，不能自动推出无竞态。</p>
+<p><strong>追问要点：</strong>Litmus Test 是小型硬件语义实验，不是性能 Microbenchmark；要设计能够确实触发坏结果的对照。</p>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>08 · TMA、Barrier 和 Proxy Fence 为什么涉及算子正确性？</strong></summary>
+<p><strong>参考回答：</strong>双缓冲中消费者读取一个 Shared Memory 槽位，生产者异步准备另一个。复用槽位时必须确保旧读已完成；TMA 与普通线程可能走不同内存访问路径，仅有线程交接信号未必保证安全覆盖，需要根据 PTX 指令、Scope 和 Proxy 语义建立次序。</p>
+<p><strong>追问要点：</strong>区别 Barrier、Release/Acquire、Proxy Fence；不要把加同步当万能修复，额外同步可能损失并行重叠。</p>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>09 · 如何把 Lean 放进 Agent 算子优化的 CI/CD？</strong></summary>
+<p><strong>参考回答：</strong>我会先固定 Reference、数值容差、同步不变量和 workload；常规候选先做编译、精度及边界测试，高风险同步修改再增加按支持范围选择的证明与 Litmus Test，最后由 GPU Benchmark、Serving A/B 及独立 Review 裁决。Agent 搜索可以辅助生成证明，但不能改验收规范。</p>
+<p><strong>追问要点：</strong>明确 PROVED / COUNTEREXAMPLE / UNPROVED / UNSUPPORTED，记录代码、模型、PTX 和证明版本；这是建议方案，并非已部署经验。</p>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>10 · Lean 已经证明 Kernel 正确了，为什么还要用 GPU 跑测试？</strong></summary>
+<p><strong>参考回答：</strong>Lean 检查的是定理能否从模型和前提推出，不保证模型已完整描述真实硬件。新架构、PTX 到机器码的编译、未覆盖指令、数值或输入前提都可能限制证明范围。因此仍需用 Litmus Test 校准模型、用真实设备做回归，并分别测量性能。</p>
+<p><strong>追问要点：</strong>形式化证明不是吞吐、延迟或跨平台兼容性的证明；不能把超时或未支持标成通过。</p>
+</details>
+</div>
+</details>
+
 </div>
 </details>
 <!-- infra-review-end -->
@@ -55,7 +84,7 @@ AI Coding 让代码生成越来越快，但在训练与推理系统中，一段�
 
 > **AI Coding 扩大候选实现的生产能力；CI/CD 保障交付过程；Evaluation Infrastructure 决定我们能否可靠地判断候选实现的质量。**
 
-本文于 2026 年 12 月 4 日、12 月 9 日更新，参考得物技术关于准入准出 Agent 的公开实践，并结合 SGLang 公开 Issue/PR 讨论训推系统的工程挑战。文中的 Agent 架构是个人设想，不代表实习所在公司的内部实现。
+本文于 2026 年 12 月 4 日、12 月 9 日、12 月 18 日更新，参考得物技术关于准入准出 Agent 的公开实践，并结合 SGLang 公开 Issue/PR 讨论训推系统的工程挑战。文中的 Agent 架构是个人设想，不代表实习所在公司的内部实现。
 
 <p align="center"><a href="/assets/posts/cicd-issue-pr-review-overview.svg?v=20261204b"><img src="/assets/posts/cicd-issue-pr-review-overview.svg?v=20261204b" width="100%" alt="Issue、PR、CI、Review、Merge 与部署的工程协作链路"></a></p>
 
@@ -453,6 +482,79 @@ CANN-Bench 的硬件锚定评分可以作为候选排名的参考；如果目标
 
 这也解释了面试中“如何评判算子精度和性能”的两层答案：先交代 Evaluation 的具体契约（参考实现、数值/布局、GPU 时间与 E2E 回归），再交代 Harness 如何复用现成测试、隔离候选、自动验收、记录实验和回滚。无需每轮手算误差或重写脚本，但必须知道现有裁判覆盖什么、不覆盖什么。
 
+### 11.6 · 2026-12-18 更新：从算子测试到形式化验证（Lean / Lachesis） {#lean-formal-verification}
+
+随着 Agent 能够不断生成新的 CUDA、Triton 或其他 DSL 实现，Evaluator 除了判断精度和性能，还要回答一个更难的问题：**一个算子是否在某些罕见的并发执行顺序下静默返回错误结果？** 常规 GPU 回归只能观察实际发生过的执行，扩大测试规模能够提高发现概率，但不能直接证明所有合法执行都正确。
+
+根据该文译文，2026 年 12 月 15 日，Bo Peng 的 [Lachesis: Proving GPU kernels in Lean (Part 1)](https://p-b-p-b.github.io/blog/2026/lachesis-part-1/) 介绍了一种形式化验证（Formal Verification）路线。这里的 [Lean](https://lean-lang.org/) 是一门函数式编程语言和交互式定理证明器，其小型证明检查器（Lean kernel，注意不是 GPU Kernel）检查证明是否符合形式逻辑；[Lachesis](https://github.com/builtin-pb/lachesis) 则是作者用 Lean 写成的 PTX 语义模型。
+
+#### 11.6.1 · Lean 到底验证什么？
+
+在 CUDA / Triton / CUTLASS 编译到 PTX 的路径中，PTX 是接近硬件且有公开语义说明的虚拟指令集。Lachesis 对线程、共享内存、同步、内存次序及部分异步硬件操作建立形式规则。针对支持的指令和给定的输入、Shape、Launch 约束，可以尝试证明程序在模型允许的执行中没有数据竞争、故障或死锁，并且输出符合指定的数学性质（浮点内容还需要明确误差界）。
+
+| 验证手段 | 主要回答的问题 | 证据边界 |
+| --- | --- | --- |
+| Reference / Accuracy Test | 输出数值、量化编码和 Layout 是否符合契约？ | 已测试输入与容差 |
+| Stress / Regression Test | 并发、Graph、边界 Shape 下是否复现错误？ | 实际采样到的执行 |
+| Litmus Test | 硬件是否允许某种细粒度的内存与同步行为？ | 设备、编译配置及观察到的时序 |
+| Formal Verification（Lean） | 在给定模型和前提下，能否证明合法执行满足安全性及功能性质？ | 形式模型、定理假设、所支持的操作 |
+| Benchmark / Profiling | 候选是否更快，瓶颈转移到哪里？ | 工作负载及测量环境 |
+
+常规测试主要尝试发现反例；形式化证明试图在已声明的前提下排除某类反例。例如一个 PTX 同步模型可能允许多个访存次序，而证明需要覆盖其中每一种与定理假设一致的执行，而不是只检查一组随机输入。
+
+#### 11.6.2 · 为什么流水线与异步硬件特别适合讨论正确性？
+
+以双缓冲（Double Buffering）为例，消费者读取 Shared Memory 中的 Tile 0 时，生产者可以填充另一个槽位。复用第一个槽位前，必须保证消费者的相关读取已经完成。GPU 的 TMA（Tensor Memory Accelerator）可以通过独立于普通线程访存的访问路径异步搬运数据：仅依赖表示普通线程交接的同步信号，未必足以保证 TMA 不会提前覆盖仍在消费的数据。
+
+~~~text
+正确：Consumer 完成读取 → 必要的同步 / Fence → TMA 重填该槽位
+竞态：Consumer 仍有未完成的读取 ──┐
+                                  ├─ 同一槽位可能被提前覆盖
+      TMA 已经开始下一轮写入 ─────┘
+~~~
+
+这里要区分三个概念：Barrier 组织参与者的交接，Release/Acquire 在适当的 Scope 下建立内存次序，Proxy Fence 用于不同内存访问路径之间的必要定序。具体需要哪个同步原语，取决于指令、访问路径和 Scope，不能靠无条件增加 `__syncthreads()` 或 Fence 代替正确的同步设计。过强同步也可能破坏原本期望的计算与搬运重叠。
+
+这一类问题与我此前的 [SGLang PP Stream 生命周期竞态](/blog/2026/11/18/pp-stream-lifetime-bug/) 有相通的工程教训：执行顺序和数据生命周期都不能由“程序这次跑完了”推断。但两者不在同一层：PP 案例是 CUDA Stream 与 Allocator 生命周期，Lachesis 文章讨论的是 PTX Kernel 内的内存语义；前者不是已用 Lean 证明的案例。
+
+#### 11.6.3 · 真机测试为什么仍然重要？
+
+PTX 手册不总能消除新硬件内存次序的歧义。作者用可控的小程序（Litmus Test）在真实 GPU 上反复运行，扰动执行时序，并通过移除同步的对照变体确认坏结果确实可以暴露，再比较模型是否允许硬件观察到的行为。文章称模型本体约 1,900 行 Lean（不含注释和证明），在多代 GPU 上进行了大量此类测试，并在相关算子、库及硬件文档中发现问题。
+
+这里存在两条不同的证据链：
+
+- **Model validation：** PTX 手册、真机 Litmus Test、对照实验及跨架构回归，用来约束形式模型是否贴合真实设备。
+- **Program verification：** 使用 Lean 对特定 Kernel 的性质进行证明，检查证明是否确实能由模型和声明的假设推出。
+
+模型若比真实硬件承诺更强的同步次序，就可能错误地排除实际能够发生的坏行为；若模型过于保守，则实际正确的实现也可能无法在模型下得到证明。有限真机测试不能证明模型完备；此外，PTX 到机器码的编译路径也属于验证边界。文章明确披露了模型尚未覆盖的部分指令和已知局限。Part 1 主要是模型构建与验证，并预告后续 FlashAttention-4 的证明；本文不把预告当作已完成的公开证据。
+
+#### 11.6.4 · 如何将形式化验证放进 Agent 算子 CI/CD？
+
+以下是基于前文 Evaluator / Harness 的建议设计，不是 Lachesis 已经集成到本人的 CI 或任何公司内部系统的声明。
+
+~~~text
+Agent candidate / fixed specification
+    -> build + risk classification
+    -> reference / numerical / layout checks
+    -> high-risk synchronization path:
+         formal proof (when supported) + targeted litmus / hardware checks
+    -> repeated benchmark + serving regression
+    -> independent release gate / review
+~~~
+
+首先固定正确性规范（Reference、容差、别名/生命周期约束、同步不变量和支持范围），再按 Diff 风险选择门禁。普通逐元素、Layout 或量化融合优先运行数值与边界回归；TMA、Barrier、Warp Specialization、Shared Memory 槽位复用等高风险变更可以增加专项 Litmus Test，并在验证工具覆盖时引入形式化证明。Lean 检查证明，GPU Runner 检验模型与真实行为及实际性能，独立 Review 结合证据做准出决策。
+
+| 形式验证状态（建议） | CI / Harness 处置 |
+| --- | --- |
+| PROVED | 在明确的模型、定理和 assumptions 下通过；仍运行其他必测项 |
+| COUNTEREXAMPLE | 模型中存在反例；阻止晋升并检查代码、规范或模型 |
+| UNPROVED / TIMEOUT | 证明未完成或预算耗尽，不等于程序有 Bug，更不能算通过 |
+| UNSUPPORTED | 指令、模型或输入域不受支持；不得宣称已形式验证，按策略阻断或转独立人工与设备验证 |
+
+证据应关联 candidate SHA、实际生成的 PTX 或其摘要、形式模型和证明版本、工具链、目标架构、定理前提及原始测试记录。Agent 可以帮助生成候选、测试和证明，但不能通过缩小输入域、放松规范或引入未经审查的公理来改变裁判。
+
+**Formal Verification 是 Correctness Gate 的补充，不是 Performance Gate，也不能取代真实设备回归。** 对 AI Infra 来说，代码生成能力越强，独立的正确性规范、可复现硬件评测和可靠的交付门禁就越重要。
+
 ## 12 · Model CI/CD：从数据到训练、评测和部署
 
 此前主要讨论 Runtime、Kernel 与通信库的 CI。模型生产流水线则以权重为产物：数据变化，即使代码不变，也可能需要重新训练。这里借鉴《AI Infra 学习记录 Day35：CI/CD for ML》提供的 Llama-3-8B 客服 SFT 场景，以下为重新整理的工程设计，非实测或内部系统。
@@ -660,6 +762,8 @@ Agent Harness 管理外层迭代：观察、提出优化假设、选择工具、
 ---
 
 ## 参考资料
+
+- Bo Peng, 2026-12-15：[Lachesis: Proving GPU kernels in Lean (Part 1)](https://p-b-p-b.github.io/blog/2026/lachesis-part-1/)；[Lachesis 源码](https://github.com/builtin-pb/lachesis)；[Lean 官方文档](https://lean-lang.org/doc/reference/latest/)；[NVIDIA PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/)。
 
 - 清留，得物技术，2026-12-02：[AI时代的CI/CD：准入准出Agent的工程实现与演进（微信公众号原文）](https://mp.weixin.qq.com/s?__biz=MzkxNTE3ODU0NA%3D%3D&idx=1&mid=2247547918&sn=cbb481f8553bb3f76fea9853971c0648) · [可读转载](https://shuwu5.cn/article/8192.html)
 - [GitHub Actions 官方文档](https://docs.github.com/en/actions)；[SGLang PR Test Workflow](https://github.com/sgl-project/sglang/blob/main/.github/workflows/pr-test.yml)
