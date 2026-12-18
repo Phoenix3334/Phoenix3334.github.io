@@ -13,7 +13,7 @@ permalink: /blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/
 
 <!-- infra-review-start -->
 <details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
-<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 13 个问题（点击展开）</summary>
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 15 个问题（点击展开）</summary>
 <div style="padding-top:8px">
 <p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。优先掌握共同机制、算法区别、性能与两个项目案例，详细推导和证据边界见正文。</p>
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>算法原理与路线</strong></summary>
@@ -47,26 +47,33 @@ permalink: /blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/
 <p><strong>参考回答：</strong>Greedy 验证连续匹配前缀，首个拒绝处修正，错误候选的后缀无效。经典随机采样以 min(1,p/q) 接受，从归一化 max(0,p−q) 分布修正。严格验证保持目标分布，并不保证随机采样同种子逐 Token 一致；实际量化、采样与状态回滚也需要回归。</p>
 <figure style="margin:12px 0"><a href="/assets/posts/speculative-verify-commit.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-verify-commit.svg" width="100%" alt="面试复习示意图" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
 </details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>07 · 理论无损、Batch Invariance 和 LosslessBench 分别验证什么？</strong></summary>
+<p><strong>参考回答：</strong>标准拒绝采样的无损是输出概率分布不变；Greedy 在相同目标数值与正确执行时应逐 Token 相同。Batch Invariance 要求同一请求不受 Batch 大小或位置等影响，主要解决浮点计算路径与复现问题；LosslessBench 则衡量前端、创作、Agent、代码、安全等真实任务的质量。三层契约不同，接受率高也不意味着质量一定不变。</p>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>08 · 为什么开启 EAGLE-3 后答案可能变长？如何定位？</strong></summary>
+<p><strong>参考回答：</strong>理论上严格 SD 不应系统性改变输出长度分布。实际 Verify 将 S 从 1 扩为多个位置，改变 GEMM、Attention 和 Reduce 的形状，舍入差异可能翻转接近的 Logit；若 EOS 或思考结束标记发生变化，整个生成轨迹也会变化。也要排查采样、拒绝验证、停止条件及状态提交。先做固定版本同精度 Greedy A/B，检查首个分叉 Token、同前缀 logits、EOS 与输出长度，再对照实际 Batch 和支持的 Batch Invariance 路径。随机采样需要比较多次样本的分布，不能只比较同 seed 的单个答案。</p>
+</details>
 </div>
 </details>
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>性能、调度与压测</strong></summary>
 <div style="padding:8px 0 0">
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>07 · 为什么接受率高不一定快？K 越大越好吗？</strong></summary>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>09 · 为什么接受率高不一定快？K 越大越好吗？</strong></summary>
 <p><strong>参考回答：</strong>单请求近似 Speedup=E[A]×T_AR/T_step，A 是每轮有效提交量。K=3→7，使常见固定窗口 Verify 从 4→8 个位置；GEMM 可提高权重复用，但进入计算受限区后耗时增加；多 Query Attention 可能跨越 Tile 边界，MoE 通信和临时状态也可能增大。接受前缀的生存概率随位置递减，所以应扫描 K、并发和上下文找工作点。</p>
 
 </details>
 
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>08 · DSpark 的 SPS、Confidence 和 Compact Verify 如何配合？</strong></summary>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>10 · DSpark 的 SPS、Confidence 和 Compact Verify 如何配合？</strong></summary>
 <p><strong>参考回答：</strong>Confidence 给出条件接受概率，累乘为前缀存活概率；SPS 是实测的不同验证规模下每秒 step 数。调度器用期望有效提交量乘 SPS 估计吞吐，给每条请求选择验证长度，Compact Ragged 按有效长度打包。TP 计划、Graph bucket、metadata 和 Kernel 的契约必须一致。</p>
 
 </details>
 
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>09 · PD 分离为什么单压 Decode？Fake Decode 的接受长度怎么用？</strong></summary>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>11 · PD 分离为什么单压 Decode？Fake Decode 的接受长度怎么用？</strong></summary>
 <p><strong>参考回答：</strong>Fake Decode 模拟请求长度、KV 占用和 Decode 执行压力，隔离真实 Prefill 与 KV 传输成本。由于缺少真实语义一致 KV，草稿接受率不能代表生产请求；模拟接受长度是在受控提交量下评估容量、TPS、TPOT，不是评估模型预测准确率。必须核对实际输出长度、停止条件与测试口径。</p>
 
 </details>
 
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>10 · 怎么设计投机解码性能实验？</strong></summary>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>12 · 怎么设计投机解码性能实验？</strong></summary>
 <p><strong>参考回答：</strong>以相同 Target、模型精度、并行策略、Graph 与数据为 baseline，关闭/开启 Spec 配对；扫描 K、ISL/OSL、并发、真实 running batch，记录 Draft latency、Verify step time、实际接受/提交量、TPS、TTFT/TPOT、显存、成功率和 SLO Goodput。先 nsys 定位关键路径，再用 microbench/NCU 分解具体 Kernel；不直接用随机输入或 fake acceptance 代表业务接受率。</p>
 
 </details>
@@ -74,17 +81,17 @@ permalink: /blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/
 </details>
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>项目与技术趋势</strong></summary>
 <div style="padding:8px 0 0">
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>11 · MiniCPM-o 为什么训练了 DSpark，后来又考虑 N-gram？</strong></summary>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>13 · MiniCPM-o 为什么训练了 DSpark，后来又考虑 N-gram？</strong></summary>
 <p><strong>参考回答：</strong>冻结 Qwen3-8B Target，提取多层 Hidden，离线缓存后以 GPU DP8 适配 Draft；独立文本接收长度提升，Ascend 独立 k2/k3/k7 加速分别约 1.87×/1.80×/1.75×。全双工短 Chunk、视觉/语音阶段和状态一致性改变端到端关键路径；最终实时配置未启用 Thinker DSpark，N-gram 是低开销备选，未确认它解决了所有精度或同步问题。</p>
 <figure style="margin:12px 0"><a href="/assets/posts/speculative-minicpm-training-serving.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-minicpm-training-serving.svg" width="100%" alt="面试复习示意图" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
 </details>
 
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>12 · Hybrid Attention 的 speculative rollback 和 ReaDy 是什么？</strong></summary>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>14 · Hybrid Attention 的 speculative rollback 和 ReaDy 是什么？</strong></summary>
 <p><strong>参考回答：</strong>普通 KV 可回收未接受后缀；KDA/GDN 原地更新的 Recurrent State 须恢复接受边界或 replay。ReaDy 在并行 Backbone 和顺序 Head 基础上读取 Target 已提交的 Recurrent State，提高 Draft 的上下文信息量；不是所有生产后端都已有支持。</p>
 
 </details>
 
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>13 · DFlash2/DSpark 会像 MTP 一样原生内置吗？</strong></summary>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>15 · DFlash2/DSpark 会像 MTP 一样原生内置吗？</strong></summary>
 <p><strong>参考回答：</strong>很可能出现更多随官方 checkpoint 发布的并行 Drafter；DeepSeek-V4-Flash-0731 已附带投机模块。但随 checkpoint 交付、共享权重与预训练联合优化是不同概念。是否替换 MTP 要看质量、额外显存、低/高并发收益、训练与 Runtime 兼容性，不能以单场景的加速倍率做普遍判断。</p>
 
 </details>
@@ -135,6 +142,58 @@ reject 后的修正分布 r(v) = max(0, p(v) - q(v)) / Σ_v max(0, p(v) - q(v))
 接受贡献为 min(p(v),q(v))，拒绝后补足剩余概率质量，因此最终分布为 p。单位置接受概率为 Σ min(p,q) = 1 - TV(p,q)，这也解释了为什么 Draft 的训练目标要尽可能贴近 Target 的生成分布，而不只是提高一般语言建模准确率。
 
 **无损是关于目标分布的保证，不是任何实现、任何配置下都能逐 Token 完全一致。** Greedy 在正确实现及数值行为一致时应保持结果一致；随机采样即使分布相同，相同随机种子也未必生成相同序列。启用近似接受策略、量化、不同 Sampling Processor、浮点误差或错误状态提交时，需单独验证正确性。对确定性检索候选、树状候选和并行 Draft，还需要与实际提议分布或验证规则匹配，不能机械套用独立 AR Draft 的公式。
+
+#### 工程上的 Lossless：从 Token 到任务质量
+
+2026-12-18 补充：[LosslessBench](https://lilyzh.ng/writing/losslessbench/) 把投机解码的正确性讨论从数理、代码等传统 benchmark 扩展到前端设计、长篇创作、Agent 工作流、安全判断和代码任务。它值得作为推理框架质量回归的补充，但不能把这几种「无损」混为一谈。
+
+| 验证层次 | 想要保证的性质 | 典型检查 |
+| --- | --- | --- |
+| 算法无损（Distribution preserving） | 严格验证后输出分布与同一 Target 一致 | Reject sampler 的概率证明与采样统计测试 |
+| Greedy 一致性 | 相同前缀、目标数值与解码规则下，输出 Token 一致 | Spec OFF/ON 的 Token ID 对照、首次分叉 |
+| Batch Invariance | 对一个固定请求，改变 Batch 大小、组成或请求位置不会改变确定性结果 | 固定目标与采样设置，改变实际 Batch / 调度方式 |
+| 任务质量（LosslessBench） | 加速后仍能完成真实业务的语义、功能、安全等目标 | 成功率、评审分数、可执行性、工具调用轨迹 |
+
+前三层也不是同义词：正确的无损随机采样可以消耗不同的随机数，单个输出不一样并不能反证分布相同；而 Greedy 没有随机采样依赖，若出现分叉就要追查实际计算与验证。Batch Invariance 是一种复现性契约，不能单凭它证明 Reject Sampler 或 KV/State 回滚的正确性。
+
+LosslessBench 报告的 Qwen3-8B 对照中，DFlash 配置相较普通 Decode 的前端与长篇创作评分下降，而 Agent 工作流评分反而升高、安全判断保持不变；例如该报告的前端指标为 54.5 → 45.5，创作指标为 70 → 30。报告还展示了同一任务下输出长度及工具调用轨迹的变化。这些是作者的特定设置与样本结果，不是本人的复测，也不是已证实的 DFlash 普遍质量下降。[作者的后续计划](https://lilyzh.ng/writing/losslessbench/) 仍包括隔离单个加速开关和测量 Token 概率变化，因此不能将差异全部归因于 Draft 权重或 Batch Invariance。
+
+**接受率 / 接受长度只测 Draft 与 Target 的一致程度及候选利用率，不是回答的正确率。** 较低的接受长度只要被严格验证正确处理，就应增加计算成本，而不是改变理想目标分布。在经典随机接受规则、固定前缀与有效 p/q 条件下，单位置接受概率与 TV 距离相关；跨请求、跨域或经过截断的平均 AL 则不能直接当作 Target 输出分布之间的距离。
+
+#### 为什么 Verify 可能改变 Greedy 输出，甚至让回答变长？
+
+普通 Decode 的新增 Hidden States 近似 [B, 1, H]，典型固定长度 Verify 近似 [B, K+1, H]，实际也可能是 Ragged。GEMM 的 M、Attention Query 维度、Tile / Split-KV 选择、归约顺序乃至 MoE 路由执行路径都可能改变。浮点运算并非严格满足结合律，因此即使权重相同，实际 Logits 也可能存在细微数值差异。
+
+~~~text
+同一个有效前缀
+  ├─ AR Decode:   [B, 1, H]      → logits_AR
+  └─ Spec Verify: [B, K+1, H]    → logits_Verify
+                          ↓
+       若两个候选分数十分接近，Argmax 可能翻转
+                          ↓
+       后续上下文变化，EOS / 思考结束位置也可能变化
+                          ↓
+       文本长度、工具调用次数、任务完成情况可能分叉
+~~~
+
+这是一条可能的因果链，不是每个异常的已确认根因。若 EOS、停止标识、采样处理、Reject Sampler 或 KV/Recurrent State 回滚本身存在实现错误，也可能导致输出变长或变短。不能根据某次 EAGLE-3 输出更长就断言其算法有损，也不能默认 Batch Invariance 能覆盖所有 Verify 与 AR 的数值差异。严格采样在数学上保持完整输出长度分布（停止规则一致）；观察到跨大量请求的系统性长度变化，应将其视为待排查的回归信号。
+
+vLLM 的[投机解码无损性说明](https://docs.vllm.ai/en/latest/features/speculative_decoding/#lossless-guarantees-of-speculative-decoding) 区分理论保证、算法测试与 Logprob 稳定性，并明确指出浮点精度与 Batch 变化可能引入差异。[Batch Invariance 文档](https://docs.vllm.ai/en/latest/features/batch_invariance/) 的目标是使确定性输出不受 Batch 大小和排列影响，代价可能是额外运行成本或禁用部分优化；该能力依赖具体版本、模型、硬件和后端，不能将一个环境变量等同于所有 Spec 路径均已验证。标准 Reject Sampler 与显式放宽接受条件的近似策略也必须分开评价。
+
+#### 如何做可以提交给 vLLM 的 Correctness Repro？
+
+| 对照 | 目的 | 指标 |
+| --- | --- | --- |
+| C1，Greedy，SD OFF vs ON | 隔离投机执行路径 | Token ID、首个分叉位置、EOS / finish reason、输出长度 |
+| 相同已知前缀，AR vs Verify | 避免不同生成历史污染比较 | Target logits / logprobs、Top-2 margin、Mask / Position / KV 对齐 |
+| 同一请求固定或改变实际 Running Batch、组成、位置 | 判断 Batch / 调度影响 | 输出一致率、首次分叉、数值偏差 |
+| 支持时 Batch Invariance OFF vs ON，再重复以上对照 | 分离确定性计算路径影响 | 分叉是否消失，性能代价 |
+| 随机采样，多 seed / 多次独立采样 | 检查输出分布与长度是否系统偏移 | Token-level 分布统计、输出长度分布、任务成功率及置信区间 |
+| LosslessBench 等真实负载 | 判断质量与端到端服务影响 | 任务评分、功能通过率、工具轨迹、输出长度、每任务耗时 |
+
+固定 Target/Draft checkpoint、框架 commit、精度、Sampling Processor、并行拓扑、Graph、Attention backend、Prompt、EOS/stop 和 max tokens；区分实际输出长度与设定最大长度。优先缩小 Greedy 的首个可复现分叉，再逐项切换变量、必要时定位验证 logits 或状态提交，最后回到跨域业务评测。提交 Issue 时附最小脚本、环境版本、首个分叉位置和可重复结果，而不是仅附一次 LLM-as-Judge 分数变化。
+
+这也解释了为何服务评估不仅看 TPS / TPOT：若生成轨迹系统性变长，即使每 Token 延迟改善，也可能增加单请求端到端耗时和单位任务成本。**标准投机解码并不要求用质量换速度；真正的取舍发生在浮点执行、可复现性、额外验证成本或明确采用的近似接受策略上。**
 
 ### 3. 为什么 Acceptance Rate 不等于 Speedup？
 
@@ -529,6 +588,7 @@ PD 分离测试中，Fake Decode 以虚拟 KV 交付隔离真实 Prefill 和网�
 - [Lookahead Decoding](https://proceedings.mlr.press/v235/fu24a.html) · [SuffixDecoding](https://suffix-decoding.github.io/) · [DistillSpec](https://arxiv.org/abs/2310.08461)
 - [EAGLE-3](https://arxiv.org/abs/2503.01840) · [DFlash](https://arxiv.org/abs/2602.06036) · [DFlash2](https://inco.ai/blog/dflash2/) · [SpecForge DFlash2](https://sgl-project.github.io/SpecForge/concepts/DFlash2.html) · [DSpark](https://arxiv.org/abs/2607.05147) · [ReaDy](https://arxiv.org/abs/2610.20503)
 - [Hydra](https://arxiv.org/abs/2402.05109) · [ReDrafter](https://arxiv.org/abs/2403.09919) · [PARD](https://docs.vllm.ai/en/stable/features/speculative_decoding/parallel_draft_model/) · [DeepSeek-V4-Flash-0731](https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-0731)
+- [LosslessBench（Lily Zhang, 2026-07-28）](https://lilyzh.ng/writing/losslessbench/) · [评测数据集](https://huggingface.co/datasets/lilyzhng/lossless_bench) · [vLLM Batch Invariance](https://docs.vllm.ai/en/latest/features/batch_invariance/) · [vLLM Reproducibility](https://docs.vllm.ai/en/stable/usage/reproducibility/)
 - [vLLM Parallel All the Way Down](https://vllm-project.github.io/2026/07/28/speculators-parallel-drafting.html) · [vLLM Speculative Decoding](https://docs.vllm.ai/en/latest/features/speculative_decoding/)
 - [SGLang DFlash / Spec V2](https://www.lmsys.org/blog/2026-06-15-next-generation-speculative-decoding-dflash-v2/) · [DSpark 工程实践](https://www.lmsys.org/blog/2026-07-06-dspark-sglang/)
 - [个人项目：MiniCPM-o / Ascend](https://github.com/Phoenix3334/minicpmo45-ascend) · [SGLang DSpark 排障](https://github.com/sgl-project/sglang/issues/31023)
