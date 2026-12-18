@@ -2,59 +2,96 @@
 layout: post
 longform: true
 editorial_focus: true
-title: "投机解码全景：从 N-gram、MTP、EAGLE 到 DFlash、DSpark 与 ReaDy"
+title: "投机解码全景：从 N-gram、MTP、EAGLE 到 DFlash2、DSpark 与 ReaDy"
 date: 2026-12-15 10:00:00 +0800
+last_modified_at: 2026-12-18 00:00:00 +0800
 lang: zh-CN
 summary: "从自回归瓶颈、无损接受与验证机制出发，系统整理检索式、自投机、原生多 Token 预测、特征条件 Draft、并行与半自回归 Draft，并结合 SGLang SPS、Kimi Hybrid State 与 MiniCPM-o 的训练部署案例，讨论真实硬件上的收益和正确性边界。"
-tags: [Speculative-Decoding, MTP, EAGLE, DFlash, DSpark, SGLang, AI-Infra]
+tags: [Speculative-Decoding, MTP, EAGLE, DFlash, DFlash2, DSpark, SGLang, AI-Infra]
 permalink: /blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/
 ---
 
 <!-- infra-review-start -->
 <details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
-<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 7 个问题（点击展开）</summary>
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 13 个问题（点击展开）</summary>
 <div style="padding-top:8px">
-<p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。详细推导与实验边界见原正文。</p>
-<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>算法与执行</strong></summary>
+<p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。优先掌握共同机制、算法区别、性能与两个项目案例，详细推导和证据边界见正文。</p>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>算法原理与路线</strong></summary>
 <div style="padding:8px 0 0">
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · 投机解码是不是一定需要独立小模型？</strong></summary>
-<p><strong>参考回答：</strong>不是。共同机制是 Draft→Target Verify→Commit/Rollback。N-gram/Suffix 检索历史；LayerSkip 用浅层；MTP 利用原生/附加预测模块；Medusa 多头；EAGLE、DFlash、DSpark 等使用特征条件 draft。</p>
-<figure style="margin:12px 0"><a href="/assets/posts/speculative-draft-taxonomy.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-draft-taxonomy.svg" width="100%" alt="复习示意图：speculative-draft-taxonomy" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · 投机解码为什么能加速？</strong></summary>
+<p><strong>参考回答：</strong>普通 Decode 每一步需要完整 Target Forward，低并发时权重访存很难摊薄。Draft 先低成本提出多个候选，Target 一次计算这些已知位置的条件分布，提交连续接受的前缀与修正/bonus token，减少串行 Forward 次数。Verify 的实际计算量并不必然和单 Token Decode 相同。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/speculative-verify-commit.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-verify-commit.svg" width="100%" alt="面试复习示意图" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
 </details>
 
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · MTP、EAGLE、DFlash、DSpark 的区别？</strong></summary>
-<p><strong>参考回答：</strong>DeepSeek 风格 MTP 显式使用前一 token 与 hidden，通常条件串行；EAGLE 用 target 特征 AR/树状预测；DFlash block diffusion 并行；DSpark 并行 backbone + 轻量顺序 Markov head，并结合 confidence 与 SPS。MTP 模块数不等于运行时 K。</p>
-<figure style="margin:12px 0"><a href="/assets/posts/speculative-draft-taxonomy.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-draft-taxonomy.svg" width="100%" alt="复习示意图：speculative-draft-taxonomy" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · 投机解码是不是一定需要独立小模型？</strong></summary>
+<p><strong>参考回答：</strong>不是。按候选来源分：N-gram/Suffix 检索历史；LayerSkip/Lookahead 使用 Target 自身；MTP/Medusa 使用预测模块；Standalone 用独立小模型；EAGLE 利用 Target 特征；DFlash2/DSpark 将重型 Draft 并行化。Tree、Linear、Ragged 是验证布局，不是互斥的 Drafter 分类。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/speculative-draft-taxonomy.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-draft-taxonomy.svg" width="100%" alt="面试复习示意图" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
 </details>
 
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · Target 怎么验证候选，为什么保持分布？</strong></summary>
-<p><strong>参考回答：</strong>Greedy 验证连续匹配前缀，首个拒绝处修正，后缀无效。经典随机采样以 min(1,p/q) 接受，拒绝后从归一化 max(0,p−q) 采样。正确实现保持目标分布，不代表同种子逐 token 一样。</p>
-<figure style="margin:12px 0"><a href="/assets/posts/speculative-verify-commit.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-verify-commit.svg" width="100%" alt="复习示意图：speculative-verify-commit" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · MTP、Medusa、EAGLE 的区别？</strong></summary>
+<p><strong>参考回答：</strong>DeepSeek 风格 MTP 通常通过联合训练的附加模块，结合 Hidden 与前一 Token Embedding 条件预测；Medusa 从同一 Hidden 并行预测多个未来位置，经典多头缺少显式顺序依赖，Hydra 对此做改进。EAGLE 利用 Target 特征，EAGLE-2 动态选树，EAGLE-3 融合多层特征并直接预测 Token。MTP 模块数不等于运行时 K。</p>
+
 </details>
 
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>04 · N-gram 与 Radix Cache 有什么区别？</strong></summary>
-<p><strong>参考回答：</strong>N-gram 匹配当前末尾与历史片段，取后续 token 作 draft，需要验证；Radix Cache 复用已计算前缀 KV。N 是匹配长度，不等于预测 K；没有匹配就回退。</p>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>04 · DFlash、DFlash2、DSpark 各自优化什么？</strong></summary>
+<p><strong>参考回答：</strong>DFlash 用一次 Block Diffusion Backbone Forward 生成多个位置。DFlash2 在并行 Backbone 中加强局部信息交互，并对 Top-K 候选做低秩相邻关系评分，轻量选择连贯路径。DSpark 则在并行 Backbone 后使用轻量顺序 Head 条件修正 Logits，并用 Confidence 与 SPS 决定验证长度。共同目标是减少重型串行 Draft 的成本。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/speculative-parallel-drafting.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-parallel-drafting.svg" width="100%" alt="面试复习示意图" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>05 · N-gram、Suffix 与 Radix Cache 有什么区别？</strong></summary>
+<p><strong>参考回答：</strong>N-gram 匹配当前末尾与历史片段，取后续 Token 作 Draft；Suffix 可利用最长后缀匹配、频率统计及跨请求历史。Radix Cache 复用已计算前缀的 KV，属于 Prefill 优化。N 是匹配长度，不等于预测 K；找不到匹配就回退。</p>
+
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>06 · Target 怎么验证候选，为什么保持分布？</strong></summary>
+<p><strong>参考回答：</strong>Greedy 验证连续匹配前缀，首个拒绝处修正，错误候选的后缀无效。经典随机采样以 min(1,p/q) 接受，从归一化 max(0,p−q) 分布修正。严格验证保持目标分布，并不保证随机采样同种子逐 Token 一致；实际量化、采样与状态回滚也需要回归。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/speculative-verify-commit.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-verify-commit.svg" width="100%" alt="面试复习示意图" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>性能、调度与压测</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>07 · 为什么接受率高不一定快？K 越大越好吗？</strong></summary>
+<p><strong>参考回答：</strong>单请求近似 Speedup=E[A]×T_AR/T_step，A 是每轮有效提交量。K=3→7，使常见固定窗口 Verify 从 4→8 个位置；GEMM 可提高权重复用，但进入计算受限区后耗时增加；多 Query Attention 可能跨越 Tile 边界，MoE 通信和临时状态也可能增大。接受前缀的生存概率随位置递减，所以应扫描 K、并发和上下文找工作点。</p>
+
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>08 · DSpark 的 SPS、Confidence 和 Compact Verify 如何配合？</strong></summary>
+<p><strong>参考回答：</strong>Confidence 给出条件接受概率，累乘为前缀存活概率；SPS 是实测的不同验证规模下每秒 step 数。调度器用期望有效提交量乘 SPS 估计吞吐，给每条请求选择验证长度，Compact Ragged 按有效长度打包。TP 计划、Graph bucket、metadata 和 Kernel 的契约必须一致。</p>
+
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>09 · PD 分离为什么单压 Decode？Fake Decode 的接受长度怎么用？</strong></summary>
+<p><strong>参考回答：</strong>Fake Decode 模拟请求长度、KV 占用和 Decode 执行压力，隔离真实 Prefill 与 KV 传输成本。由于缺少真实语义一致 KV，草稿接受率不能代表生产请求；模拟接受长度是在受控提交量下评估容量、TPS、TPOT，不是评估模型预测准确率。必须核对实际输出长度、停止条件与测试口径。</p>
+
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>10 · 怎么设计投机解码性能实验？</strong></summary>
+<p><strong>参考回答：</strong>以相同 Target、模型精度、并行策略、Graph 与数据为 baseline，关闭/开启 Spec 配对；扫描 K、ISL/OSL、并发、真实 running batch，记录 Draft latency、Verify step time、实际接受/提交量、TPS、TTFT/TPOT、显存、成功率和 SLO Goodput。先 nsys 定位关键路径，再用 microbench/NCU 分解具体 Kernel；不直接用随机输入或 fake acceptance 代表业务接受率。</p>
 
 </details>
 </div>
 </details>
-<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>Runtime 与实际训推</strong></summary>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>项目与技术趋势</strong></summary>
 <div style="padding:8px 0 0">
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>05 · 为什么接受率高不一定快？</strong></summary>
-<p><strong>参考回答：</strong>单请求近似 speedup=E[A]×T_AR/(T_draft+T_verify+T_runtime)。高并发 verify 增大 query 行数、GEMM 和 EP 负担，draft 也占显存。关注真实提交 token、关键路径、SLO Goodput。</p>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>11 · MiniCPM-o 为什么训练了 DSpark，后来又考虑 N-gram？</strong></summary>
+<p><strong>参考回答：</strong>冻结 Qwen3-8B Target，提取多层 Hidden，离线缓存后以 GPU DP8 适配 Draft；独立文本接收长度提升，Ascend 独立 k2/k3/k7 加速分别约 1.87×/1.80×/1.75×。全双工短 Chunk、视觉/语音阶段和状态一致性改变端到端关键路径；最终实时配置未启用 Thinker DSpark，N-gram 是低开销备选，未确认它解决了所有精度或同步问题。</p>
+<figure style="margin:12px 0"><a href="/assets/posts/speculative-minicpm-training-serving.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-minicpm-training-serving.svg" width="100%" alt="面试复习示意图" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>12 · Hybrid Attention 的 speculative rollback 和 ReaDy 是什么？</strong></summary>
+<p><strong>参考回答：</strong>普通 KV 可回收未接受后缀；KDA/GDN 原地更新的 Recurrent State 须恢复接受边界或 replay。ReaDy 在并行 Backbone 和顺序 Head 基础上读取 Target 已提交的 Recurrent State，提高 Draft 的上下文信息量；不是所有生产后端都已有支持。</p>
 
 </details>
 
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>06 · 为什么 MiniCPM-o 的 DSpark 独立推理有效、全双工没采用？</strong></summary>
-<p><strong>参考回答：</strong>冻结 Qwen3-8B target，离线抽取多层 hidden，GPU DP8 训练；独立文本接受长度改善，910C 独立文本 k2 约 1.87×。实时短 chunk 难摊销额外成本，输出碎片化，core RTF 反而恶化。状态同步是待验证假设，不是已经定位根因。最终实时配置未启用 Thinker DSpark。</p>
-<figure style="margin:12px 0"><a href="/assets/posts/speculative-minicpm-training-serving.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-minicpm-training-serving.svg" width="100%" alt="复习示意图：speculative-minicpm-training-serving" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
-</details>
-
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>07 · Hybrid Attention 怎样回滚？ReaDy 又是什么？</strong></summary>
-<p><strong>参考回答：</strong>KV 可按有效位置丢弃未接受后缀，KDA/GDN 的原地递推 state 必须恢复接受边界或重放。ReaDy 利用 target recurrent state 增强 draft 信息；它不是现成生产 backend 支持的证明。</p>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>13 · DFlash2/DSpark 会像 MTP 一样原生内置吗？</strong></summary>
+<p><strong>参考回答：</strong>很可能出现更多随官方 checkpoint 发布的并行 Drafter；DeepSeek-V4-Flash-0731 已附带投机模块。但随 checkpoint 交付、共享权重与预训练联合优化是不同概念。是否替换 MTP 要看质量、额外显存、低/高并发收益、训练与 Runtime 兼容性，不能以单场景的加速倍率做普遍判断。</p>
 
 </details>
 </div>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>一分钟完整口述</strong></summary>
+<p>投机解码的核心是 Draft–Verify–Commit，先低成本生成候选，再由 Target 一次并行验证，减少完整模型的串行 Forward。候选来源可以是历史检索（N-gram/Suffix）、原生预测模块（MTP）、Target 特征（EAGLE），也可以是整块并行和半自回归 Drafter（DFlash2/DSpark）。我在 SGLang 做过 DSpark 和 Fake Decode 压测、SPS/Compact Verify 与 CUDA Graph 的正确性排查，也使用 DeepSpec 对 MiniCPM-o 的 Qwen3-8B Backbone 做过离线特征缓存与 Draft 训练。实际收益不能只看接受率，而要看每轮提交量、Draft/Verify 的关键路径、GEMM/Attention、通信、显存和 SLO。算法最后必须落实到正确而高效的 Runtime 执行。</p>
 </details>
 </div>
 </details>
@@ -65,7 +102,7 @@ permalink: /blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/
   <p>投机解码并不是小模型替代大模型，也不是所有未来 Token 都在一轮中被无条件生成。它是<strong>低成本提出候选、目标模型验证、提交有效前缀，并维护运行时状态一致性</strong>的一套执行机制。</p>
 </div>
 <nav class="focus-jumps" aria-label="快速跳转">
-  <a href="#part-i">基本原理</a><a href="#part-ii">算法路线</a><a href="#part-iii">Draft 训练</a><a href="#part-iv">Runtime 与硬件</a><a href="#part-v">项目案例与压测</a>
+  <a href="#part-i">基本原理</a><a href="#part-ii">算法路线</a><a href="#part-iii">Draft 训练</a><a href="#part-iv">Runtime 与硬件</a><a href="#part-v">项目案例与压测</a><a href="#part-vi">原生内置趋势</a>
 </nav>
 
 本文是对已有 [DSpark SPS 与 CUDA Kernel 竞态排障](/blog/2026/11/24/dspark-sps-runtime-correctness/) 的补充，而不是替代。上一篇重点在实际故障和 Correctness；这里先把不同投机解码方法放入统一的模型、训练、运行时和性能体系。文中示例除特别注明外均为分析模型，非实测；框架支持随版本、模型与后端变化，不能从论文直接推导部署兼容性。
@@ -141,12 +178,15 @@ Speedup ≈ E[A] × T_AR / (T_draft + T_verify + T_runtime)
 | Lookahead | Target 自身的 Jacobi 迭代 | 并行更新与验证 | 不需辅助模型，但有额外 Target 计算 |
 | LayerSkip | Target 浅层 | 自回归 early exit | 需要适合提前退出的模型 |
 | Blockwise Parallel | 多位置预测 | 并行预测与回退 | 依赖具体预测器与评分模型 |
-| Medusa | Target Hidden + 多预测头 | 并行与 Tree Verify | 多头训练及树验证开销 |
+| Medusa / Hydra | Target Hidden + 多预测头 | 并行预测 / 条件依赖预测 | 多头训练及树验证开销 |
 | MTP | 模型内置或附加预测模块 | DeepSeek 风格为条件串行 | 模块数不等于运行时 K |
-| Standalone Draft | 独立小模型 | 逐 Token AR | 权重、Draft KV、串行 Forward |
+| Standalone Draft / DistillSpec | 独立小模型 | 逐 Token AR；可蒸馏适配 Target | 权重、Draft KV、串行 Forward |
+| PARD | 独立并行 Draft 模型 | 多位置并行 | 需要配套草稿权重与执行支持 |
 | EAGLE / EAGLE-2 / EAGLE-3 | Target 特征 | AR / Tree Draft | 特征契约与树预算 |
+| ReDrafter | Target 特征 + 轻量 RNN | 递推预测、候选树 | 顺序预测及树验证成本 |
 | P-EAGLE | Target 特征 | 并行 Draft | 块内依赖及预测质量 |
 | DFlash | Target 特征 + mask block | Block diffusion 并行 Draft | 特征投影、Draft KV、块长 |
+| DFlash2 | DFlash Backbone + 动态卷积与路径选择器 | 并行候选打分、轻量路径选择 | 候选集合、选择成本及块内连贯性 |
 | DSpark | 并行 Backbone + Markov Head | 半自回归 | Confidence 校准、验证调度 |
 | ReaDy | Hidden + HLA Recurrent State | 状态增强半自回归 | State reader、状态读取与同步 |
 
@@ -188,7 +228,7 @@ p_{t+2} = Shared Output Head(h'_t)              [B,V]
 
 这是单位置推理的概念 Shape；训练中各位置可以并行执行 Teacher Forcing，Transformer Block 仍有自身的序列/位置与状态约束。主模型监督 xₜ₊₁，MTP 额外监督更远位置；通常将附加 Loss 加权与原始 NTP Loss 共同优化。推理时可不使用该模块，或者将其作为 Drafter。已训练 MTP 模块的数量、运行时递归步数、实际候选长度、每轮提交 Token 数是四个不同的概念。某些 Runtime 可递归复用一个 MTP 模块，但是否支持及是否有收益需要检查 checkpoint 和实现。
 
-MTP 与 Medusa 的关键区别，不是“都有多个头”，而是 DeepSeek 风格 MTP 在每一步显式结合前一 Token 和 Hidden State，Medusa 经典预测头则并行读取同一状态。
+MTP 与 Medusa 的关键区别，不是“都有多个头”，而是 DeepSeek 风格 MTP 在每一步显式结合前一 Token 和 Hidden State，Medusa 经典预测头则并行读取同一状态。[Hydra](https://arxiv.org/abs/2402.05109) 在 Medusa 预测头基础上引入显式顺序条件依赖，是理解并行预测与自回归依赖取舍的早期参考。
 
 ### 6. 独立 Draft 与 EAGLE 系列：从 Token 到特征条件预测
 
@@ -196,11 +236,13 @@ MTP 与 Medusa 的关键区别，不是“都有多个头”，而是 DeepSeek �
 
 EAGLE 将 Target 已有的高层 Hidden Feature 引入 Drafter，降低从 Token 序列重新建模的成本。EAGLE-2 动态构建更有价值的候选树；[EAGLE-3](https://arxiv.org/abs/2503.01840) 使用融合的多层特征、直接 Token 预测与 training-time test，减少训练和推理分布差异，不再要求下一步特征必须拟合 Target 高层特征。虽然候选树同一深度的节点可并行，沿同一路径的 Draft 仍有串行依赖。
 
+[ReDrafter](https://arxiv.org/abs/2403.09919) 则用 Target Hidden 驱动轻量 RNN 草稿模型，利用蒸馏训练与候选树验证减少重复前缀计算。它与后来的 DSpark 一样关注如何保留序列依赖而控制 Draft 成本，但并非同一架构。
+
 Tree Verify 的核心是 Mask 只允许候选节点读取自己的祖先路径及真实前缀，不能读取兄弟分支的未来信息；运行时需要构建 Tree Position、Parent、KV Slot 和最终接受路径的映射。树节点数量与最深预测长度不相等。
 
-### 7. P-EAGLE、DFlash：并行生成整个 Block
+### 7. P-EAGLE、PARD、DFlash：并行生成整个 Block
 
-P-EAGLE 是 EAGLE 系列的并行 Draft 思路；[vLLM 的并行 Draft 综述](https://vllm-project.github.io/2026/07/28/speculators-parallel-drafting.html) 将其与 DFlash、DSpark 一起比较。经典自回归 Drafter 要执行多轮 Forward；并行 Drafter 希望用一次重型 Forward 产生多个未来位置的候选。
+P-EAGLE 是 EAGLE 系列的并行 Draft 思路；[PARD](https://docs.vllm.ai/en/stable/features/speculative_decoding/parallel_draft_model/) 则代表独立 Draft 模型的并行预测路线（相关配置随 vLLM 版本变化）。[vLLM 的并行 Draft 综述](https://vllm-project.github.io/2026/07/28/speculators-parallel-drafting.html) 将其与 DFlash、DSpark 一起比较。经典自回归 Drafter 要执行多轮 Forward；并行 Drafter 希望用一次重型 Forward 产生多个未来位置的候选。
 
 [DFlash](https://arxiv.org/abs/2602.06036) 使用轻量 Block Diffusion Drafter，结合 Target 辅助特征与待预测块的 Mask Token，一次生成多个候选位置。SGLang 的相关工程实践使用 Target 特征投影/KV injection，并维护 Draft 侧的上下文访问。并行生成不等于 Target 被换成 diffusion 模型，也不意味着无需 Target Verify。
 
@@ -215,6 +257,20 @@ anchor + masked positions → lightweight block drafter
 ~~~
 
 DFlash 的 Block Size 与 Anchor 计数因具体实现而异。一次 Block Forward 降低了顺序 Draft 成本，但块内采样出的实际 Token 未必能及时反馈给同一轮后续位置，这正是半自回归路线试图改善的地方。参考 [SGLang DFlash / Spec V2](https://www.lmsys.org/blog/2026-06-15-next-generation-speculative-decoding-dflash-v2/)。
+
+#### DFlash2：不要为了块内依赖重新串行执行重型 Draft
+
+[DFlash 2: Keep Drafting Parallel](https://inco.ai/blog/dflash2/) 在 DFlash 的一次 Block Forward 基础上增加了两项设计：
+
+- **Grouped Dynamic Convolution**：在 Draft Backbone 内进行局部信息交互，改善块内后续位置的预测。
+- **Low-rank Path Selector**：保留每个位置的多个候选，通过低秩评分表达相邻 Token 的匹配关系，再选择一条连贯的候选路径。相邻关系可以并行打分，不需要再次执行完整 Backbone 或 LM Head；最终沿路径选择仍有较轻的顺序操作。
+
+DFlash2 不是让 Target 验证变成扩散生成，亦不是把所有候选树节点都提交给 Target。其目标是低成本提高有效前缀长度，仍由正确的 Target Verify 决定最终提交。参见 [SpecForge DFlash2 架构说明](https://sgl-project.github.io/SpecForge/concepts/DFlash2.html)；它沿用 DFlash 的特征采集和训练策略，DFlash2 是 Draft 架构的变化。
+
+<figure class="technical-figure">
+  <a href="/assets/posts/speculative-parallel-drafting.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-parallel-drafting.svg" width="100%" alt="MTP 串行条件预测、DFlash2 并行候选与路径选择、DSpark 并行 Backbone 与轻量顺序 Head" loading="lazy" decoding="async"></a>
+  <figcaption>图 2a · 三类 Draft 的依赖结构示意。Target Verify 仍是共同后续阶段。<a href="/assets/posts/speculative-parallel-drafting.svg" target="_blank" rel="noopener noreferrer">查看高清图 ↗</a></figcaption>
+</figure>
 
 ### 8. DSpark：半自回归与硬件感知
 
@@ -240,6 +296,18 @@ objective ≈ tau × SPS(V)
 ~~~
 
 Ragged Verify 可以为不同请求选择不同长度，比统一固定 K 更灵活；实际还受到 Graph Bucket、Padding、GPU/NPU 架构、并行拓扑、调度时序与通信的约束。详细 SPS profiler、真实故障与 Kernel Correctness 见 [DSpark 专题](/blog/2026/11/24/dspark-sps-runtime-correctness/)。
+
+#### 从算法到工程选型
+
+| 路线 | 草稿计算 | 块内依赖 | 验证策略 |
+| --- | --- | --- | --- |
+| DeepSeek 风格 MTP | 附加模块条件预测，多步时通常串行 | 上一步 Token 与 Hidden | 取决于 Runtime |
+| EAGLE-3 | 轻量特征条件 AR | 路径内条件依赖 | Linear/Tree Verify |
+| DFlash | 一次重型 Block Forward | 未完全利用同轮实际采样 Token | 取决于 Runtime |
+| DFlash2 | 一次重型 Block Forward + 轻量选择 | 动态卷积 + 相邻候选评分与路径选择 | 取决于 Runtime |
+| DSpark | 一次重型 Block Forward + 轻量顺序 Head | 前一 Token 条件修正 | 可用 Confidence + SPS 自适应验证 |
+
+不要将“候选产生方式”“是否随 Target 权重交付”“是否采用动态验证预算”混作同一个维度。N-gram、Suffix 等没有额外神经网络的方法依然可能在重复任务和资源受限环境中更合适。
 
 ### 9. ReaDy：从 Hidden State 到 Recurrent State
 
@@ -332,6 +400,22 @@ Output TPS ≈ B × E[A] / T_step
 
 不规则、异步执行时应使用所有请求的实际提交量和真实经过时间，不能把单请求 TPOT 与集群吞吐混为一谈。追求的是满足 TTFT/TPOT SLO 的最大 Goodput 和较低单位成本，不是单独最大化接受率。
 
+#### 草稿越长，验证为什么未必更划算？
+
+在固定窗口的线性验证实现中，若 K 不含 Anchor，K=3 → 7 会使每请求验证位置数由 4 → 8。单请求在低并发时可能更充分地重用模型权重，但候选增加也同时改变了 Target 的实际计算形状。
+
+| 成本项 | K 增大后的变化 |
+| --- | --- |
+| GEMM | 增大 M 维，最初摊薄权重访存；进入计算受限区后，继续增加位置会提高执行时间。 |
+| Attention | 多 Query 可重用历史 KV；若 Query 维填满所用 Kernel 的计算 Tile，进一步增加位置可能带来更多计算波次。长上下文需尤其关注 KV 访存。 |
+| MoE / EP | 路由、Dispatch、Combine 和 All-to-All 的有效数据规模可能增加，具体取决于路由和并行布局。 |
+| Memory / Runtime | 更多 Draft/Verify 状态、Activation、KV 临时槽及 Graph 工作区可能压缩可承载请求数。 |
+| 有效输出 | 接受必须是连续前缀；远端位置的实际提交概率递减，K 增大不会必然线性提高提交量。 |
+
+这不是说 K=3 一定比 K=7 好；K 的最佳值需要结合并发、上下文、模型和 Kernel 测量。DSpark 的 confidence-scheduled verify 正是针对额外位置的边际收益做预算选择。
+
+面试时应从端到端 TPS / TPOT 先定位瓶颈，再用 Nsight Systems 看 Draft、Verify、Attention、通信的关键路径；针对选定 Kernel 用 Microbenchmark / Nsight Compute 测形状变化、算术强度与实际耗时，不宜将某个固定 Tile 大小当成所有后端的阈值。
+
 ### 14. 运行时参数如何读？
 
 | 参数概念 | 含义 |
@@ -372,6 +456,8 @@ Output TPS ≈ B × E[A] / T_step
 
 数据准备包含 Target Forward / Rollout、特征提取与序列化；训练本身较快，但没有分阶段计时证据时不应进一步断言某个子步骤占比最高。Stage 11 的接受长度提高，也不代表在任意请求、任意 NPU Runtime 中都更快。
 
+上述 k=2 / 3 / 7 的独立文本结果，也直接说明增加候选长度不一定提高加速比。这里的 k 是项目对应运行时参数，不能机械等同于其他框架的 Block Size。该实验未单独隔离每个 Kernel 的瓶颈，因此只将它作为端到端选型证据。
+
 DSpark 只优化 Thinker 的 AR Decode，不直接优化全部 Vision/Audio Encoder、Talker 或 Token2Wav。实时全双工场景的短 Chunk 使额外 Draft/Verify 成本难以摊销；仅优化局部也会受整体关键路径限制。**局部收益小与出现负收益是两个问题。** 输出碎片化可能涉及 Token、Hidden State、Chunk、KV 和 SPEAK/LISTEN 状态的提交边界，但未完成根因定位，不能简单说是训练精度差、TTS 一定不同步或者 N-gram 一定修复了该问题。
 
 最终公开记录中 DSpark 保留为独立文本/长生成资产，最终 0.4829 RTF 的实时配置未启用 Thinker DSpark。轻量 N-gram 是后续尝试方向；其最终具体启动配置需要独立核实。多模态执行体系见 [MiniCPM-o 与 EPD/Omni Runtime](/blog/2026/12/01/minicpm-omni-multimodal-serving/)。
@@ -383,6 +469,12 @@ DSpark 只优化 Thinker 的 AR Decode，不直接优化全部 Vision/Audio Enco
 在同一 GPU session 的最小复现中，原始方案产生 13,111 / 30,000 个越界 plan，增加 barrier 或删除冗余初始化的方案均为 0 / 30,000。最终 no-init 补丁由 [PR #32467](https://github.com/sgl-project/sglang/pull/32467) 作者实现；我的贡献是报告、复现、因果对照、Kernel 验证与 Review，不是最终补丁作者。该结果仅对应公开记录的输入和运行环境，详见 [排障专题](/blog/2026/11/24/dspark-sps-runtime-correctness/)。
 
 这个案例体现了投机解码的系统性质：算法决定的验证长度变得不规则，Runtime 将不规则性传递给调度、通信、图执行与 Kernel；原本潜伏的并发错误可能由新 Shape 触发，但触发机制不是算法本身有错。
+
+#### Fake Decode：为什么模拟接受长度？
+
+PD 分离测试中，Fake Decode 以虚拟 KV 交付隔离真实 Prefill 和网络传输，让 Decode 执行处于指定的输入长度、并发和 KV 容量压力下。Draft/Verify 的真实计算路径可运行，但由于没有来自真实 Prompt 的语义一致 KV，接受率不能直接用作模型能力证据。
+
+模拟接受长度用于控制每轮提交量，回答“假定平均接受长度为 A，Decode 能提供多大 TPS/TPOT 与容量”，而不是“Draft 在真实请求里有多准”。实验应把启用投机与模拟接受设为独立变量，并核对实际输出长度（EOS/stop）、基准吞吐口径、失败率和排队情况。EAGLE 3-1-4 是历史 SGLang 测试中的步数、树 Top-K 与 Draft/Verify 窗口配置缩写，不表示每轮必然提交四个 Token；Anchor 与 bonus token 的计数按版本确认。
 
 ### 17. 一套公平的 Speculative Decoding Benchmark
 
@@ -406,9 +498,28 @@ DSpark 只优化 Thinker 的 AR Decode，不直接优化全部 Vision/Audio Enco
 - 验证与状态：是否保持目标分布，如何处理拒绝、KV、Recurrent State、异步生命周期？
 - 硬件和调度：每轮提交量、Draft/Verify 成本、并发容量与 SLO 是否真正改善？
 
-对于昨天讨论的 EAGLE、MTP、DFlash、DSpark：EAGLE 主要用特征条件的 AR Draft；DeepSeek 风格 MTP 利用原生的附加预测模块；DFlash 通过 Block Diffusion 并行生成候选；DSpark 将并行重型计算、轻量 Markov 依赖、Confidence 与硬件感知验证预算结合起来。它们共享 Draft–Verify–Commit 的基本思路，但生成机制和验证实现不完全相同。N-gram 则说明候选来源甚至不需要神经网络。
+对于 EAGLE、MTP、DFlash、DFlash2、DSpark：EAGLE 主要用特征条件的 AR Draft；DeepSeek 风格 MTP 利用原生的附加预测模块；DFlash 通过 Block Diffusion 并行生成候选，DFlash2 进一步用动态卷积与轻量候选路径选择维持块内连贯性；DSpark 将并行重型计算、轻量 Markov 依赖、Confidence 与硬件感知验证预算结合起来。它们共享 Draft–Verify–Commit 的基本思路，但生成机制和验证实现不完全相同。N-gram 则说明候选来源甚至不需要神经网络。
 
 **投机解码真正要优化的是受正确性与服务约束的单位时间有效提交 Token，而不是把 K 或接受率单独推到最大。**
+
+<div class="focus-kicker">06 / NATIVE DRAFTING</div>
+<h2 id="part-vi" class="focus-chapter">趋势：DFlash2、DSpark 会像 MTP 一样被原生内置吗？</h2>
+
+2026-12-18 更新：我认为会有越来越多模型将与 Target 配套的 Drafter 一并发布，尤其是并行与半自回归方案，但不能直接推断它们必然替代 MTP。
+
+目前已有实例：[DeepSeek-V4-Flash-0731](https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-0731) 官方模型卡说明该 checkpoint 附带投机解码模块，结构与 DeepSeek-V4-Flash-DSpark 一致；[DSpark 论文](https://arxiv.org/abs/2607.05147) 亦报告了相同吞吐等级下的生产流量交互速度改善。前者证明配套模块随官方权重交付已经可行，但不等于证明该模块必然参加了从头预训练的联合优化。
+
+需要区分三件事：**随 checkpoint 交付**、**共享 Target 的部分权重与 Feature**、**与 Target 训练目标联合优化**。它们能减少部署摩擦或改善模型适配程度，但不是同义词。
+
+对 Infra 而言，对比原生 MTP 和配套 DFlash2/DSpark 时更关心：
+
+- 低并发：是否降低 Draft 延迟、TPOT 和首轮初始化开销。
+- 高并发：增加 Verify 负载后，是否仍能保持相同 SLO 下的吞吐与容量。
+- 工程：额外权重、状态与特征接口；不同并行拓扑、Attention 后端、Graph、量化和采样支持。
+- 训练：原生模块是否真正提高与 Target 的分布一致性，以及目标版本更新时适配成本。
+- 业务：代码或 Agent 的重复输出能否用 N-gram/Suffix 更轻地达到收益；实时多模态能否避免额外状态同步负担。
+
+并行 Drafter 具备降低重型 Draft 串行延迟的结构优势，DSpark 类调度又可以控制验证浪费。但模型和 workload 不同，某个场景下第三方报告的加速率不能直接当成通用排序或我的复测结果。长期可能更常见的是不同模型携带自己的投机模块，同时 Engine 根据 workload 和负载选择是否启用、采用何种方法以及验证多长。
 
 ## 参考资料与相关笔记
 
@@ -416,7 +527,8 @@ DSpark 只优化 Thinker 的 AR Decode，不直接优化全部 Vision/Audio Enco
 - [Blockwise Parallel Decoding (NeurIPS 2018)](https://proceedings.neurips.cc/paper_files/paper/2018/hash/c4127b9194fe8562c64dc0f5bf2c93bc-Abstract.html)
 - [DeepSeek-V3 Technical Report / MTP](https://arxiv.org/abs/2412.19437) · [Medusa](https://arxiv.org/abs/2401.10774) · [LayerSkip](https://arxiv.org/abs/2404.16710)
 - [Lookahead Decoding](https://proceedings.mlr.press/v235/fu24a.html) · [SuffixDecoding](https://suffix-decoding.github.io/) · [DistillSpec](https://arxiv.org/abs/2310.08461)
-- [EAGLE-3](https://arxiv.org/abs/2503.01840) · [DFlash](https://arxiv.org/abs/2602.06036) · [DSpark](https://arxiv.org/abs/2607.05147) · [ReaDy](https://arxiv.org/abs/2610.20503)
+- [EAGLE-3](https://arxiv.org/abs/2503.01840) · [DFlash](https://arxiv.org/abs/2602.06036) · [DFlash2](https://inco.ai/blog/dflash2/) · [SpecForge DFlash2](https://sgl-project.github.io/SpecForge/concepts/DFlash2.html) · [DSpark](https://arxiv.org/abs/2607.05147) · [ReaDy](https://arxiv.org/abs/2610.20503)
+- [Hydra](https://arxiv.org/abs/2402.05109) · [ReDrafter](https://arxiv.org/abs/2403.09919) · [PARD](https://docs.vllm.ai/en/stable/features/speculative_decoding/parallel_draft_model/) · [DeepSeek-V4-Flash-0731](https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-0731)
 - [vLLM Parallel All the Way Down](https://vllm-project.github.io/2026/07/28/speculators-parallel-drafting.html) · [vLLM Speculative Decoding](https://docs.vllm.ai/en/latest/features/speculative_decoding/)
 - [SGLang DFlash / Spec V2](https://www.lmsys.org/blog/2026-06-15-next-generation-speculative-decoding-dflash-v2/) · [DSpark 工程实践](https://www.lmsys.org/blog/2026-07-06-dspark-sglang/)
 - [个人项目：MiniCPM-o / Ascend](https://github.com/Phoenix3334/minicpmo45-ascend) · [SGLang DSpark 排障](https://github.com/sgl-project/sglang/issues/31023)
