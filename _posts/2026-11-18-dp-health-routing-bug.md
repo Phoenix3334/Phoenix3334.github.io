@@ -112,6 +112,16 @@ C16 并不表示每个 rank、每一轮都固定运行 16 个请求。本文输�
 
 > SGLang 通过连续批处理动态组织请求。在多 DP rank 场景里，请求先由 DPC 分发，再由相应 Scheduler 组织执行。我排查长 Prefill 的偶发吞吐退化时发现，generation-health 请求虽然在繁忙时会被 Scheduler 跳过，却可能先改变 DPC 中用户请求共用的路由状态。在测试配置下，这会造成 rank 间真实工作分配偏斜，影响后续形成的有效 batch。我将健康检查与用户路由状态隔离，并通过补丁前后、Health 开关的 2×2 多轮对照验证，保留探活的同时消除了所测轮次中的低吞吐现象。
 
+**追问：DP Health 属于 Continuous Batching 吗？**
+
+它们属于同一条 Serving 链路，但职责不同。Continuous Batching 是 Scheduler 动态管理请求进入、退出批次；本 PR 修复 DPC 的跨 rank 路由状态，位置在动态组批之前。路由失衡可能影响各 rank 能形成的有效 batch，因此两者有关联；但不能说这个 PR 修改或实现了连续批处理。这里 60k 输入、1 输出的实验主要证明 Prefill 吞吐稳定性，并非专门验证 Decode 连续批处理算法。
+
+**追问：另一个 PP Stream PR 与它是什么关系？**
+
+[PP Stream #47614](/blog/2026/11/18/pp-stream-lifetime-bug/)关注的是模型分成多个 Stage 后，Microbatch 的中间 Hidden States 如何安全地从上一 Stage 传到下一 Stage。连续批处理关注请求如何动态组织，PP 关注模型如何分 Stage 执行；两者可以共存，但 Microbatch 不等于一个用户请求，也不能简单等同于连续批处理的一整批。PP 案例的根因是跨 CUDA Stream 的 Tensor 存储生命周期：接收的 Tensor 仍等待 Forward 使用时，存储可能被 Allocator 提前复用，导致静默输出错误。通过在公共 PP 启动边界记录消费者 Stream 来修复；执行依赖仍由相应同步机制独立保证。
+
+> 面试里可以这样对比：DP Health 是控制面路由状态干扰真实请求分配，表现为特定长 Prefill 负载下的偶发吞吐退化；PP Stream 是执行面跨 Stream 的存储生命周期问题，表现为异步 PP 下输出静默错误。两个案例分别体现我对服务调度效率和异步执行正确性的排查。
+
 **延伸：**路由变化可能使某个请求遇到不同的 batch 组成，这是讨论 batch invariance 时值得控制的因素；但本 PR 的证据是路由与性能稳定性，不能据此认定输出变化或投机解码答案变长的原因。
 
 </details>
