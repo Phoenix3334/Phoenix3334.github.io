@@ -297,6 +297,19 @@ for tensor in pp_proxy_tensors.values():
 
 ---
 
+<details>
+<summary>面试复习 · PP Stream、Continuous Batching 与 DP Health 如何区分？（2026-12-18）</summary>
+
+**Continuous Batching 解决什么？** 服务端 Scheduler 根据请求到达、完成与资源状态，动态组织 Prefill / Decode 批次，让已完成的请求退出、后续请求有机会进入。它关注的是请求级批次如何持续组织。
+
+**PP 解决什么？** Pipeline Parallelism 把模型不同层划分到不同 Stage，模型中间结果沿 Stage 传递；为了推进流水线，执行过程会组织 Microbatch。Microbatch 是流水线中的执行工作单元，不必然等于一个用户请求，也不能简单等同于连续批处理的一整批。二者可以同时存在。
+
+**我的两个 PR 分别解决什么？** [DP Health #35721](/blog/2026/11/18/dp-health-routing-bug/) 修复 DPC 中健康检查污染用户路由状态，影响请求在 rank 间的分配和下游有效工作量；它位于连续批处理的上游，并未修改连续批处理算法。[PP Stream #47614](https://github.com/sgl-project/sglang/pull/47614) 修复下游 Stage 接收的 proxy Tensor 跨 Stream 使用时缺少生命周期登记，属于异步执行的正确性问题。
+
+> 我在异步 PP Decode 中观察到部分请求出现异常输出。排查后发现，上一 Stage 传来的 Hidden States 在通信侧接收后交给 Forward Stream，但 Python 引用可能先释放，Allocator 不知道 Forward 仍在使用这块存储，导致后续分配提前复用并覆盖数据。我在公共 PP 启动边界对接收的 Tensor 调用 `record_stream`，让 Allocator 跟踪 Forward Stream 的使用；原有生产者与消费者的执行依赖仍需独立保证。测试配置下，PP2 × TP4、异步深度 2 的异常请求从 51/192 降到 0/192；GPU 实验采用 fake P/D transfer，不能直接宣称真实双节点 P/D 已验证。
+
+</details>
+
 ## 参考与代码
 
 - [NVIDIA · CUDA Programming Guide：Asynchronous Execution](https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/asynchronous-execution.html)
