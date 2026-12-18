@@ -13,7 +13,7 @@ permalink: /blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/
 
 <!-- infra-review-start -->
 <details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
-<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 15 个问题（点击展开）</summary>
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 16 个问题（点击展开）</summary>
 <div style="padding-top:8px">
 <p style="font-size:.9em">先尝试口述再展开参考回答；每组、每题均默认收起。优先掌握共同机制、算法区别、性能与两个项目案例，详细推导和证据边界见正文。</p>
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>算法原理与路线</strong></summary>
@@ -63,17 +63,21 @@ permalink: /blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/
 
 </details>
 
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>10 · DSpark 的 SPS、Confidence 和 Compact Verify 如何配合？</strong></summary>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>10 · 为什么低并发能获得数倍加速，而高并发往往只有有限收益？</strong></summary>
+<p><strong>参考回答：</strong>Decode 通常是 S=1，低并发下 GEMM 的 M≈B，权重访存难以摊薄；投机验证把每条请求的 S 扩展为多个位置，利用尚未充分使用的算力。Continuous Batching 则扩大 B，两者都增加一次模型调用处理的有效位置数。高负载时计算、历史 KV 读取、MoE 通信及显存容量可能趋于饱和，额外验证会挤占真实请求资源。此前压测观察到低并发数倍、千级客户端并发约 1.x 倍的收益量级，但不是普适结论。Dynamic SD 可按实际 Batch 调 K，Adaptive Verification 则按候选前缀存活概率和硬件预算裁剪验证。应结合 Coverage、真实提交长度、完整 step time、有效吞吐和 SLO 判断。</p>
+</details>
+
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>11 · DSpark 的 SPS、Confidence 和 Compact Verify 如何配合？</strong></summary>
 <p><strong>参考回答：</strong>Confidence 给出条件接受概率，累乘为前缀存活概率；SPS 是实测的不同验证规模下每秒 step 数。调度器用期望有效提交量乘 SPS 估计吞吐，给每条请求选择验证长度，Compact Ragged 按有效长度打包。TP 计划、Graph bucket、metadata 和 Kernel 的契约必须一致。</p>
 
 </details>
 
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>11 · PD 分离为什么单压 Decode？Fake Decode 的接受长度怎么用？</strong></summary>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>12 · PD 分离为什么单压 Decode？Fake Decode 的接受长度怎么用？</strong></summary>
 <p><strong>参考回答：</strong>Fake Decode 模拟请求长度、KV 占用和 Decode 执行压力，隔离真实 Prefill 与 KV 传输成本。由于缺少真实语义一致 KV，草稿接受率不能代表生产请求；模拟接受长度是在受控提交量下评估容量、TPS、TPOT，不是评估模型预测准确率。必须核对实际输出长度、停止条件与测试口径。</p>
 
 </details>
 
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>12 · 怎么设计投机解码性能实验？</strong></summary>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>13 · 怎么设计投机解码性能实验？</strong></summary>
 <p><strong>参考回答：</strong>以相同 Target、模型精度、并行策略、Graph 与数据为 baseline，关闭/开启 Spec 配对；扫描 K、ISL/OSL、并发、真实 running batch，记录 Draft latency、Verify step time、实际接受/提交量、TPS、TTFT/TPOT、显存、成功率和 SLO Goodput。先 nsys 定位关键路径，再用 microbench/NCU 分解具体 Kernel；不直接用随机输入或 fake acceptance 代表业务接受率。</p>
 
 </details>
@@ -81,17 +85,17 @@ permalink: /blog/2026/12/15/speculative-decoding-from-mtp-to-dspark/
 </details>
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>项目与技术趋势</strong></summary>
 <div style="padding:8px 0 0">
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>13 · MiniCPM-o 为什么训练了 DSpark，后来又考虑 N-gram？</strong></summary>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>14 · MiniCPM-o 为什么训练了 DSpark，后来又考虑 N-gram？</strong></summary>
 <p><strong>参考回答：</strong>冻结 Qwen3-8B Target，提取多层 Hidden，离线缓存后以 GPU DP8 适配 Draft；独立文本接收长度提升，Ascend 独立 k2/k3/k7 加速分别约 1.87×/1.80×/1.75×。全双工短 Chunk、视觉/语音阶段和状态一致性改变端到端关键路径；最终实时配置未启用 Thinker DSpark，N-gram 是低开销备选，未确认它解决了所有精度或同步问题。</p>
 <figure style="margin:12px 0"><a href="/assets/posts/speculative-minicpm-training-serving.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-minicpm-training-serving.svg" width="100%" alt="面试复习示意图" loading="lazy" decoding="async"></a><figcaption style="font-size:.85em">点击查看高清 SVG</figcaption></figure>
 </details>
 
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>14 · Hybrid Attention 的 speculative rollback 和 ReaDy 是什么？</strong></summary>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>15 · Hybrid Attention 的 speculative rollback 和 ReaDy 是什么？</strong></summary>
 <p><strong>参考回答：</strong>普通 KV 可回收未接受后缀；KDA/GDN 原地更新的 Recurrent State 须恢复接受边界或 replay。ReaDy 在并行 Backbone 和顺序 Head 基础上读取 Target 已提交的 Recurrent State，提高 Draft 的上下文信息量；不是所有生产后端都已有支持。</p>
 
 </details>
 
-<details class="hybrid-question"><summary style="cursor:pointer"><strong>15 · DFlash2/DSpark 会像 MTP 一样原生内置吗？</strong></summary>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>16 · DFlash2/DSpark 会像 MTP 一样原生内置吗？</strong></summary>
 <p><strong>参考回答：</strong>很可能出现更多随官方 checkpoint 发布的并行 Drafter；DeepSeek-V4-Flash-0731 已附带投机模块。但随 checkpoint 交付、共享权重与预训练联合优化是不同概念。是否替换 MTP 要看质量、额外显存、低/高并发收益、训练与 Runtime 兼容性，不能以单场景的加速倍率做普遍判断。</p>
 
 </details>
@@ -204,6 +208,15 @@ vLLM 的[投机解码无损性说明](https://docs.vllm.ai/en/latest/features/sp
 - A：本轮实际提交的 Token 数；经典线性验证在没有 EOS、长度限制等截断时 A=L+1。
 - AR = 总接受候选数 / 总提议候选数。
 - AL：平均接受长度。不同实现可能包含或不包含 Target 修正/bonus token，比较前必须确认口径。
+- Coverage：以请求级 Decode 轮次为分母，实际产生非空候选的轮次占比；不能用服务端请求数或仅统计有候选的轮次替代。
+
+例如 N-gram 在重复片段存在时可能很准，但大量轮次找不到匹配。设 C 为 Coverage，E[L | draft] 为有候选轮次的平均接受候选数，则在经典线性验证、无截断且每轮至少提交一个 Target token 的条件下：
+
+~~~text
+E[A_all] = 1 + C × E[L | draft]
+~~~
+
+因此高接受率并不保证全请求的平均推进量高。固定 K 且每轮都提出 K 个候选时，可以用 1+K×AR 换算平均提交长度；动态长度、树验证、零候选轮次与停止截断须按实测统计处理。对于树形方案，还要区分树深度、总验证节点数和最终接受路径长度。
 
 设第 j 个候选在前 j−1 个均接受的条件下被接受的概率为 cⱼ，则：
 
@@ -212,7 +225,7 @@ P(L ≥ j) = c₁ c₂ ... cⱼ
 E[A] = 1 + Σ_{j=1..K} P(L ≥ j)
 ~~~
 
-若条件接受概率都等于 0.75，K=7 时，预计提交约 3.60 Token，而不是 7×0.75+1。连续前缀接受使远端候选的有效收益衰减。
+若条件接受概率都等于 0.75，K=7 时，预计提交约 3.60 Token，而不是 7×0.75+1。连续前缀接受使远端候选的有效收益衰减。这个乘积是条件概率的链式展开，不要求各位置独立。若仅作为教学示例取所有条件接受概率为 0.8，K=4 时 E[A]≈3.36，K=8 时 E[A]≈4.33；候选数翻倍，有效提交量只增加约 29%。新增第 j 个候选的期望贡献是前 j 个全部接受的概率，真实最优长度取决于这一收益是否能覆盖额外验证成本。
 
 单请求简化模型：
 
@@ -453,6 +466,10 @@ HBM budget =
 
 这与此前 P/D 压测的认识一致。Decode 的三个基本方向是：提高实际 running batch B、提高每轮平均提交 A、降低 step time。CUDA Graph 是基础机制但其覆盖与开销也需要调优。
 
+**Continuous Batching 与投机解码实际上从两个维度提升 Decode 的算术强度。** 普通 Decode 的 S≈1，增加活跃请求 B 可以在同一次 GEMM 中分摊权重读取；投机解码则增加每请求的验证位置 S≈K+1，让 GEMM 的 M 维从约 B 变为约 B×(K+1)。两者并非完全等价：新增候选可能被拒绝，而真实请求位置通常会产生有效输出；Attention 的历史 KV 访问、MoE 路由与通信也受形状和上下文影响。
+
+此前压测观察到，单并发能够取得数倍加速，而千级客户端并发下收益常收窄至 1.x 倍量级。这里是定性经验，不是统一硬件、模型与工作负载下的完整复测报告，也不能把客户端并发数直接当作 GPU 的 running batch。高并发场景需记录实际在跑的序列数、每轮有效位置数、KV 容量以及抢占/重算；如果草稿权重、KV 或临时状态减少了可接纳的请求，单请求 TPOT 即使改善，系统吞吐也可能变差。
+
 ~~~text
 Output TPS ≈ B × E[A] / T_step
 ~~~
@@ -473,7 +490,27 @@ Output TPS ≈ B × E[A] / T_step
 
 这不是说 K=3 一定比 K=7 好；K 的最佳值需要结合并发、上下文、模型和 Kernel 测量。DSpark 的 confidence-scheduled verify 正是针对额外位置的边际收益做预算选择。
 
+一个可复用的选点原则是：比较增加 K 前后的有效提交量与完整关键路径耗时，只有提交量的相对增幅超过轮耗时的相对增幅，单请求速度才会继续提高；多请求场景还需要看 B 与 SLO Goodput 是否受到影响。
+
 面试时应从端到端 TPS / TPOT 先定位瓶颈，再用 Nsight Systems 看 Draft、Verify、Attention、通信的关键路径；针对选定 Kernel 用 Microbenchmark / Nsight Compute 测形状变化、算术强度与实际耗时，不宜将某个固定 Tile 大小当成所有后端的阈值。
+
+#### 从固定 K 到运行时自适应预算
+
+| 策略 | 决策粒度 | 关注点 |
+| --- | --- | --- |
+| Static SD | 全局固定 K | 简单，适合稳定工作点；负载改变后可能不再最优 |
+| Dynamic SD | 当前 Batch 的活跃序列数 | 低负载给更多候选，高负载按配置缩短 K，必要时回退普通 Decode |
+| Adaptive Verification | 每个请求、每个候选位置 | 按前缀存活概率和当前验证预算裁剪低收益位置 |
+
+[vLLM Dynamic Speculative Decoding](https://docs.vllm.ai/en/latest/features/speculative_decoding/dynamic_speculative_decoding/) 文档中的 `num_speculative_tokens_per_batch_size` 用区间表配置 Batch 大小与 K 的映射；它是负载感知的候选长度策略，区间应由实际压测决定，而非通用阈值。[Adaptive Verification](https://docs.vllm.ai/en/latest/features/speculative_decoding/adaptive_verification/) 则根据各位置累计接受概率在全局预算内选择验证位置。DSpark 的 Confidence 和 SPS 将类似的决策进一步联系到请求特征和实测硬件 step rate（见第 8 节）。
+
+要区分减少 Draft 长度和只裁剪 Verify：后者未必能节省已经执行的 Draft 成本。实际版本、并行方式、Graph 与支持的方法组合应查安装版本的文档和启动校验，不直接套用跨版本的参数配置。
+
+#### 量化、上下文与流式输出的边界
+
+- **量化**：只量化 Draft，在验证与采样满足正确性条件时不应改变 Target 所定义的分布，但可能改变接受情况和耗时；量化 Target 则改变数值基准，应与同一量化 Target 的 spec OFF 对照。对读取 Target Hidden 的 EAGLE/MTP 等方法，还应检查特征分布变化。量化降低权重流量后，原本可由投机摊薄的访存成本也可能变少，两者收益不应直接相乘。
+- **上下文与容量**：历史 KV 越长，普通全注意力每个验证 Query 的 Attention 工作量越大；有效 KV 复用会降低实际读取增量，但临时候选 KV、Draft cache、Graph buffer 或 Hybrid Recurrent State 仍可能压缩容量。长上下文不等于必无收益，应检查真实后端、显存峰值及抢占。
+- **流式输出**：一次提交多个 Token 可降低平均 TPOT，但同轮输出可能集中到达；下一轮的 Draft/Verify 又可能带来更明显的间隔。语音等实时场景需要同时观察 chunk 级延迟、ITL 尾分位以及端到端体验，而不只看平均值。
 
 ### 14. 运行时参数如何读？
 
@@ -543,9 +580,9 @@ PD 分离测试中，Fake Decode 以虚拟 KV 交付隔离真实 Prefill 和网�
 | 候选 | N-gram / MTP / EAGLE / DFlash / DSpark 中选择实际支持的 checkpoint 和配置 |
 | Workload | 固定 ISL/OSL、输入、Sampling、到达率；区分代码、Agent、多轮、自由生成、多模态 |
 | Sweep | 并发、K、Tree Budget、Graph Bucket、SPS；记录真实 running batch |
-| Draft | Draft latency、AR、AL、各位置 survival、额外显存 |
-| Verify | Target step time、实际/填充行数、Kernel & communication profile |
-| Serving | Output TPS、TTFT/TPOT/ITL 分位、Goodput、失败率、TCO |
+| Draft | Draft latency、AR、AL（是否含额外 token）、Coverage、各位置 survival、额外显存 |
+| Verify | Target step time、候选总节点数、实际/填充行数、Kernel & communication profile |
+| Serving | Output TPS、TTFT/TPOT/ITL 分位、流式停顿、Goodput、KV 容量、抢占/重算、失败率、TCO |
 | Correctness | Greedy 对照、采样分布/质量、状态提交、回滚、EOS、Graph 与多卡一致性 |
 
 先测低并发的单请求机制，再扫描容量与 SLO 工作点。固定并发的 Closed-loop 与固定到达率的 Open-loop 应分别解释。Profile 与计时分离，多次配对 A/B；性能变化不应归因于未隔离的硬件、量化或 cache 配置差异。如果只测试 acceptance，不能推导性能；如果只测试平均吞吐，也不能证明生产可用。参见 [Benchmark 与 Token 成本](/blog/2026/11/19/benchmark-capacity-token-cost/) 和 [CI/CD 与 Agent 质量门禁](/blog/2026/11/20/from-issue-pr-to-cicd-review/)。
@@ -589,6 +626,7 @@ PD 分离测试中，Fake Decode 以虚拟 KV 交付隔离真实 Prefill 和网�
 - [EAGLE-3](https://arxiv.org/abs/2503.01840) · [DFlash](https://arxiv.org/abs/2602.06036) · [DFlash2](https://inco.ai/blog/dflash2/) · [SpecForge DFlash2](https://sgl-project.github.io/SpecForge/concepts/DFlash2.html) · [DSpark](https://arxiv.org/abs/2607.05147) · [ReaDy](https://arxiv.org/abs/2610.20503)
 - [Hydra](https://arxiv.org/abs/2402.05109) · [ReDrafter](https://arxiv.org/abs/2403.09919) · [PARD](https://docs.vllm.ai/en/stable/features/speculative_decoding/parallel_draft_model/) · [DeepSeek-V4-Flash-0731](https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-0731)
 - [LosslessBench（Lily Zhang, 2026-07-28）](https://lilyzh.ng/writing/losslessbench/) · [评测数据集](https://huggingface.co/datasets/lilyzhng/lossless_bench) · [vLLM Batch Invariance](https://docs.vllm.ai/en/latest/features/batch_invariance/) · [vLLM Reproducibility](https://docs.vllm.ai/en/stable/usage/reproducibility/)
+- 性能边界补充阅读：《AIInfra推理优化(17)：投机解码的收益边界》（据提供的文章摘录整理，原始链接待核实）；[vLLM Dynamic SD](https://docs.vllm.ai/en/latest/features/speculative_decoding/dynamic_speculative_decoding/) · [Adaptive Verification](https://docs.vllm.ai/en/latest/features/speculative_decoding/adaptive_verification/)
 - [vLLM Parallel All the Way Down](https://vllm-project.github.io/2026/07/28/speculators-parallel-drafting.html) · [vLLM Speculative Decoding](https://docs.vllm.ai/en/latest/features/speculative_decoding/)
 - [SGLang DFlash / Spec V2](https://www.lmsys.org/blog/2026-06-15-next-generation-speculative-decoding-dflash-v2/) · [DSpark 工程实践](https://www.lmsys.org/blog/2026-07-06-dspark-sglang/)
 - [个人项目：MiniCPM-o / Ascend](https://github.com/Phoenix3334/minicpmo45-ascend) · [SGLang DSpark 排障](https://github.com/sgl-project/sglang/issues/31023)
