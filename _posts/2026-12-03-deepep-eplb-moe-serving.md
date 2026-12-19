@@ -12,7 +12,7 @@ permalink: /blog/2026/12/03/deepep-eplb-moe-serving/
 
 <!-- infra-review-start -->
 <details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
-<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 基础与项目 16 题（点击展开）</summary>
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 基础与项目 20 题（点击展开）</summary>
 <div style="padding-top:8px">
 <p style="font-size:.9em">先尝试口述，再展开参考回答与追问要点。每组与每题默认收起，详细推导、对照实验与边界说明见正文。</p>
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>专家并行与通信</strong></summary>
@@ -50,8 +50,8 @@ permalink: /blog/2026/12/03/deepep-eplb-moe-serving/
 <div style="padding:8px 0 0">
 <p>以下回答按真实面试的叙述顺序组织。可先口述主回答，再根据追问展开关键概念或实验；具体推导见正文 <a href="#profiling">Profiling 章节</a>。</p>
 <details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>06 · 面试开场：Nsys 和 NCU 的区别？你实际怎么用？</strong></summary>
-<p><strong>口述回答：</strong>我一般先从 Serving 的吞吐、TTFT、TPOT 入手，用 Nsys 对真实负载做系统级 Profiling，查看 CPU 调度、GPU Kernel 的时间线、计算通信重叠和多 Rank 的等待关系。找到主要热点后，再用 NCU 做 Kernel 级分析，重点结合 Roofline、计算与访存吞吐、Launch 配置和 Occupancy 判断具体限制。对于 Kimi 或 DeepSeek 这种多卡大模型，我倾向于抽出有代表性的调用做 Microbenchmark，因为这样更容易固定输入、控制变量并减少采集对原始执行的影响。最后放回服务验证。</p>
-<p><strong>追问要点：</strong>系统级定位 → 算子级归因 → 固定变量复现 → 端到端验证。Nsys 也能采集部分 GPU 硬件指标，但 NCU 的微架构分析更细。</p>
+<p><strong>口述回答：</strong>我一般先从 Serving 的吞吐、TTFT、TPOT 入手，用 Nsys 对真实负载做系统级 Profiling，查看 CPU 调度、GPU Kernel 的时间线、计算通信重叠和多 Rank 的等待关系。找到主要热点后，我倾向于先抽出有代表性的调用做 Microbenchmark，固定真实输入与并行条件，再用 NCU 结合 Roofline、计算与访存吞吐、Launch 配置和 Occupancy 判断限制。这样更容易控制变量并减少采集对原始服务执行的影响。最后放回服务验证。</p>
+<p><strong>追问要点：</strong>系统级定位 → 固定变量复现 → 算子级归因 → 端到端验证。Nsys 也能采集部分 GPU 硬件指标，但 NCU 的微架构分析更细。</p>
 </details>
 <details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>07 · Nsys 时间线主要关注什么？如何找到值得优化的热点？</strong></summary>
 <p><strong>口述回答：</strong>我先从 CPU Scheduler、CUDA API 和 GPU Stream 看任务供应及同步，再看 Kernel 的累计时长、调用次数和分布。对于分布式模型还要对齐不同 Rank，看 NCCL 等通信与计算的重叠、等待和尾部。在 DeepSeek 的长上下文 Prefill 里，会把稳定反复出现的 MegaMoE Shape 与偶发长尾分开；在 Decode 里则会留意频繁出现的小算子与 Launch Gap。</p>
@@ -92,6 +92,22 @@ permalink: /blog/2026/12/03/deepep-eplb-moe-serving/
 <details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>16 · 举一个从热点到验证的具体 Kernel 优化案例。</strong></summary>
 <p><strong>口述回答：</strong>Kimi 的 DCP Pack 是个例子。我先做独立测试，发现优化前 D=128 到 D=512 的耗时接近，约 14.01 到 14.44 μs，因此固定程序数相关开销是值得优先验证的方向。调整 Pack 的程序划分后，D=512 的 Microbenchmark 约 5.35 μs；再回到真实服务用 Nsys 对比，单层 15.0 降到 6.9 μs，每步累计 0.361 降到 0.164 ms。</p>
 <p><strong>追问要点：</strong>对应公开 PR #49455。先验证正确性，再比较独立算子与真实服务。重复读取 Buffer 可能命中 L2，因此 Microbench 加速不直接代表 HBM 带宽或端到端 TPS 的提升。</p>
+</details>
+<details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>17 · MegaMoE 微基准为什么要对齐 8192？它等于实际 Batch 吗？</strong></summary>
+<p><strong>口述回答：</strong>公开 SGLang 与 DeepGEMM 接口中的 8192 是每 Rank Token 容量上限，参与 symmetric buffer 配置，并不等于每轮输入。我需要对齐模型维度、EP、精度、容量与实际 Token 规模，保留真实路由和通信条件，再控制变量做扫描。请求上下文长度不是算子的 M；路由后还应看每个 Expert 的实际工作量。</p>
+<p><strong>追问要点：</strong>容量、工作量和 Block Size 属于不同层次。8192 是公开接口示例，不是历史命令的精准复原。</p>
+</details>
+<details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>18 · 如何保证微基准 A/B 公平？</strong></summary>
+<p><strong>口述回答：</strong>先确认输入输出语义与正确性一致，固定 Shape、Dtype、Layout、路由、设备和并行环境，只改变目标变量。计时中排除初始化和编译，控制预热、GPU 同步、缓存与测量边界，重复采样。对于跨卡融合模块要比较相同计算通信范围，并关注关键 Rank。</p>
+<p><strong>追问要点：</strong>未同步的 CPU 时间不代表 Kernel 执行时间；热缓存有效带宽不等于 HBM 实测带宽。</p>
+</details>
+<details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>19 · 为什么要扫描 Token 数，而非只测试一个 Shape？</strong></summary>
+<p><strong>口述回答：</strong>单点只说明某个负载下的表现。改变 M 会影响权重复用、算术强度、Tile 波次和硬件效率。我会固定模型与硬件，扫描有代表性的 Token 数，观察 Latency、TFLOPS、带宽及不同实现的交叉点，再根据实际 Prefill/Decode 选择工作点。</p>
+<p><strong>追问要点：</strong>负载扫描不同于 Tiling 参数搜索；MoE 还要控制每个 Expert 的负载偏斜，不能只看全局 Batch。</p>
+</details>
+<details class="hybrid-question" style="margin:8px 0"><summary style="cursor:pointer"><strong>20 · 为什么微基准加速了，端到端可能没有收益？</strong></summary>
+<p><strong>口述回答：</strong>微基准未必完全复现线上缓存、计算通信重叠、资源竞争和请求调度。如果优化点不在关键路径，或者引入新的开销，系统收益可能较小。所以我会回到服务，用 Nsys 对照真实执行路径，重新验证正确性、TTFT、TPOT 和有效吞吐。</p>
+<p><strong>追问要点：</strong>Amdahl 定律可解释局部收益上限，但不能把累计 Kernel Time 当成可串行的关键路径比例。</p>
 </details>
 </div>
 </details>
@@ -681,6 +697,99 @@ Microbenchmark 的作用是缩小实验范围。将热点 Kernel 或一个完整
 对 DeepGEMM 的 MegaMoE，独立 Benchmark 仍然需要多 Rank 协同执行。可以直接参考仓库中的 [test_mega_moe.py](https://github.com/deepseek-ai/DeepGEMM/blob/main/tests/test_mega_moe.py) 和 [run_ncu_mega_moe.sh](https://github.com/deepseek-ai/DeepGEMM/blob/main/scripts/run_ncu_mega_moe.sh)。它们保留了分布式融合算子的真实计算与通信路径，无需启动完整 Serving。对于单个 RoPE、量化或 Pack Kernel，则通常只需构造必要张量并调用相同的实现。
 
 NCU 能在符合条件的完整应用中定向分析 Kernel，不过硬件计数器采集可能需要 Replay，影响原本的并发关系和测量成本。分布式 Kernel 还需要考虑各 Rank 的协同。因此，大模型场景下常用 Nsys 观察原始执行，再用 Microbenchmark 承载 NCU 的深入分析。组件计时也应关注预热、同步、缓存状态与测量窗口。重复读取同一 Buffer 的 CUDA Graph 测试可能主要受 L2 命中支持，不能直接当成 HBM 带宽测试。
+
+#### 2026-12-19 补充：从热点定位到可复现的微基准
+
+<figure class="technical-figure">
+  <a class="figure-image" href="/assets/posts/llm-microbenchmark-workflow.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/llm-microbenchmark-workflow.svg" alt="推理性能分析闭环：服务基线、Nsys、真实负载复现、微基准、NCU 与端到端验证；实际 Token 数与最大容量的区别" loading="lazy" decoding="async"></a>
+  <figcaption><span>隔离无关变量，同时保留真实算子的计算与通信条件。容量与实际输入示例仅用于理解接口。</span><a class="figure-expand" href="/assets/posts/llm-microbenchmark-workflow.svg" target="_blank" rel="noopener noreferrer">查看高清图 ↗</a></figcaption>
+</figure>
+
+**Benchmark 是测量性能的方法，Microbenchmark 是缩小测量范围的受控实验，Profiler 则是观察执行行为的工具。** 三者并不互相替代。
+
+| 环节 | 要回答的问题 | 主要证据 |
+| --- | --- | --- |
+| Serving Benchmark | 真实业务慢不慢？ | TTFT、TPOT、吞吐、尾延迟、Goodput |
+| Nsys | 时间花在哪里？ | Timeline、调用次数、稳定热点、多 Rank 等待与重叠 |
+| Microbenchmark | 在什么输入条件下复现？ | Shape、精度、布局、路由、并行配置及控制变量 |
+| NCU + Roofline | 算子为什么慢？距硬件上限多远？ | 算术强度、计算/存储吞吐、Occupancy 与指令发射 |
+| 回到 Serving | 优化是否真正有效？ | 正确性、关键路径及端到端指标 |
+
+长上下文 Prefill 中即使发现 MegaMoE 占据大量 GPU 执行时间，也不能立即认定实现低效：它可能承担了大量计算，已经接近当前负载的合理性能上限。**热点、硬件效率和可优化空间是三个不同概念。** 微基准将问题变成可重复的控制变量实验，而不是直接改代码后根据整机 TPS 猜测原因。
+
+##### MegaMoE：究竟要对齐哪些参数？
+
+以 DeepGEMM 的 [test_mega_moe.py](https://github.com/deepseek-ai/DeepGEMM/blob/main/tests/test_mega_moe.py) 为例，既有决定算什么的模型参数，也有决定算多少的运行时参数，以及内部决定怎么执行的调度参数。
+
+| 参数类别 | 代表参数 | 对性能的影响 |
+| --- | --- | --- |
+| 模型结构 | hidden、intermediate_hidden、num_experts、num_topk、shared expert | Expert FFN 矩阵维度、路由工作量 |
+| 实际负载 | num_tokens、Expert ID/Weight、路由偏斜 | 每轮工作量及各 Expert/Rank 的负载 |
+| 运行时容量 | num_max_tokens_per_rank、symmetric buffer | 最大输入容量、缓冲区分配及可能的配置选择 |
+| 分布式条件 | num_processes、实际 EP 通信组、拓扑 | Dispatch / GEMM / Combine 协同和慢 Rank |
+| 精度与布局 | MMA 类型、Dtype、Scale、Stride、Layout | 计算路径与数据搬运量 |
+| 内部调度 | Block M/N/K、Warp、Pipeline Stage、Shared Memory、Registers | Tiling、数据重用、流水线和硬件资源约束 |
+
+不需要调用者手动设置全部 Tile 参数；DeepGEMM 有依据输入维度、路由规模等选择实现配置的内部启发式逻辑。系统性能分析关注在代表性真实负载下，现有算子的表现和瓶颈。
+
+**8192 的含义。** 当前公开 SGLang 源码的 `SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK` 默认值为 8192，独立 DeepGEMM 测试的对应参数为 `--num-max-tokens-per-rank`。两者描述每 Rank 的容量上限，参与 symmetric buffer 分配和运行时容量校验；实际本轮 Token 数由 `--num-tokens` 描述，不必等于上限。当前脚本的 0 值是特殊配置，会由容量及移除配置推导实际 Token 数，不代表直接执行零 Token。
+
+~~~bash
+# 仅示意对应参数，不是完整测试命令
+# SGLang
+export SGLANG_OPT_DEEPGEMM_MEGA_MOE_NUM_MAX_TOKENS_PER_RANK=8192
+
+# DeepGEMM Microbenchmark 参数片段
+--num-max-tokens-per-rank 8192 --num-tokens 4096
+~~~
+
+4096 与 8192 仅是公开接口的说明示例，不代表历史测试的实际命令或负载。完整命令还需对齐模型维度、精度、EP 规模等。请求层的 60K 上下文长度也不是 MegaMoE 的一次 M：经过 Chunked Prefill、连续批处理和并行切分之后，真实每 Rank 输入才是被测负载；路由后还需进一步观察每个 Expert 的实际 GEMM M、padding 与 Tile 波次。不能直接用请求长度除以 GPU 数量推导真实算子输入。
+
+容量与实际输入的关系可在 [SGLang environ.py](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/environ.py) 及 [MegaMoE 调用实现](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/layers/moe/mega_moe.py) 中核对。默认值及接口可能随版本变化，应以部署的实际版本和日志为准。
+
+##### 从普通 GEMM 理解微基准与 Parameter Sweep
+
+下面是一个教学示例，不是 MegaMoE 实测。固定 N、K、计算精度与 GPU，只改变 M，预先分配输出，避免将张量创建混入被测调用。
+
+~~~python
+import torch
+from triton.testing import do_bench
+
+K = N = 4096
+w = torch.randn((K, N), device="cuda", dtype=torch.float16)
+
+for M in (1, 128, 1024, 8192):
+    x = torch.randn((M, K), device="cuda", dtype=w.dtype)
+    y = torch.empty((M, N), device="cuda", dtype=w.dtype)
+    ms = do_bench(lambda: torch.mm(x, w, out=y), return_mode="median")
+    tflops = (2 * M * N * K) / (ms * 1e-3) / 1e12
+    print(M, ms, tflops)
+~~~
+
+这里计时单位为毫秒，理论计算量取 2MNK。Triton 的计时接口可以测量 Python 可调用的其他 GPU 算子，不要求实现为 Triton Kernel。M 增大可能提高权重复用及算术强度，使 GEMM 更靠近计算受限区，但也可能在 Tile 边界或不同后端方案之间出现性能台阶。**参数扫描研究的是性能随工作负载的变化，而不是预设某个 M 更快。** 固定 M 比较不同实现，是 A/B 对照；固定实现改变 M，是负载扩展实验。MoE 还可以固定逻辑路由只改变物理专家布局。
+
+##### 如何避免微基准测出错误结论？
+
+- **先有正确性。** 对齐输入、输出语义、精度和误差标准；量化还要考虑 scale。控制随机种子或复用真实输入。
+- **明确计时边界。** 比较同等语义的工作范围，区分单 Kernel、完整融合模块与通信阶段；多 Rank 说明平均、最慢 Rank 或同步阶段时长。
+- **预热与同步。** GPU 执行是异步的，不能用未同步的 CPU 时间简单计时。排除 JIT、初始化、分配与 Graph capture 等非目标开销；使用 CUDA Event 或成熟计时工具，多次测量并观察中位数和波动。
+- **控制缓存与资源条件。** 说明是冷缓存还是稳态复用、是否启用 CUDA Graph，尽量控制频率和其他任务干扰。重复读取同一 Buffer 的有效带宽不能直接当成 HBM 实际带宽。
+- **计时和诊断分开。** 先获得低干扰性能基线，再使用 NCU 定向采集硬件指标。多 Pass / Replay 可能改变原有并发关系和采集开销；不把 Profiler 本身耗时当作服务时延。
+
+##### 如何证明算子优化转化为端到端收益？
+
+若可串行分解的关键路径中热点占比为 f、局部加速 s，则简化 Amdahl 上界为 S = 1 / ((1 − f) + f / s)。例如 f=50%、s=2，理论整体加速仅为 1.33 倍。真实服务还存在多 Stream、多 Rank 的重叠及关键路径变化，不能直接把 Nsys 的累计 Kernel 时间占比当成 f。
+
+Inverse RoPE + FP8 Quant 的顺序融合也是这一方法的应用：先对比融合前后的正确性和独立耗时，确认中间 HBM 读写及 Kernel Launch 是否减少；再回到真实模型验证 Step latency、TTFT、TPOT 与有效吞吐。局部优化是证据链的一部分，不是最终结论。
+
+##### 微基准官方阅读资料
+
+- [NVIDIA Benchmarking Guidelines](https://nvidia.github.io/CompileIQ/v1.1/benchmarking.html)：NVBench、CUDA Events、Python 计时与 Profiling 的适用边界。
+- [NVBench Benchmark Documentation](https://github.com/NVIDIA/nvbench/blob/main/docs/benchmarks.md)：参数扫描、计时与吞吐指标。
+- [Triton GEMM Tutorial — Benchmark](https://triton-lang.org/main/getting-started/tutorials/03-matrix-multiplication.html#benchmark)：矩阵形状扫描与 TFLOPS 对照。
+- [PyTorch Benchmark](https://docs.pytorch.org/tutorials/recipes/recipes/benchmark.html)：预热、同步、重复测量。
+- [CUDA Best Practices Guide — Performance Metrics](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/#performance-metrics)：GPU 计时与带宽。
+- [SGLang JIT Kernel 开发指南](https://github.com/sgl-project/sglang/blob/main/.agents/skills/add-jit-kernel/SKILL.md)：正确性、缓存条件与 CI 性能回归。
 
 ### NCU：从 Roofline 建立假设，再看具体指标
 
