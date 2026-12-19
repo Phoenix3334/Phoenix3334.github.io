@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 680" role="img" aria-labelledby="title desc">
+<title id="title">从真实推理到微基准，再回到端到端验证</title><desc id="desc">先用真实服务指标建立基线，通过Nsys找到热点，复现有代表性的输入并对齐模型、负载、硬件及容量。微基准通过控制变量与NCU解释性能变化，最终回到完整服务验证。8192为示意最大容量而非每次实际Token数。</desc>
+<defs><marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#64748b"/></marker><style>text{font-family:system-ui,"Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#182c40}.h{font-size:28px;font-weight:700}.s{font-size:20px;font-weight:600}.b{font-size:16px}.m{font-size:14px;fill:#465b70}</style></defs>
+<rect width="1000" height="680" rx="20" fill="#f5f8fb"/>
+<text x="50" y="49" class="h">GPU Microbenchmark：隔离变量，而不是脱离真实负载</text>
+<g transform="translate(50,78)">
+<rect width="263" height="94" rx="13" fill="#e3edf8" stroke="#abbfd5"/><text x="18" y="30" class="s">① Serving Benchmark</text><text x="18" y="57" class="b">TTFT / TPOT / Throughput</text><text x="18" y="78" class="m">建立端到端基线</text>
+<path d="M270 47H308" stroke="#64748b" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="319" width="263" height="94" rx="13" fill="#e3edf8" stroke="#abbfd5"/><text x="337" y="30" class="s">② Nsys</text><text x="337" y="57" class="b">Timeline / 多 Rank / 热点</text><text x="337" y="78" class="m">找到代表性调用与关键路径</text>
+<path d="M589 47H627" stroke="#64748b" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="638" width="262" height="94" rx="13" fill="#e5f3eb" stroke="#88b49a"/><text x="656" y="30" class="s">③ 复现实际负载</text><text x="656" y="57" class="b">Shape / Dtype / EP / 路由</text><text x="656" y="78" class="m">源码、日志与配置共同确认</text>
+</g>
+<path d="M819 180 V211" stroke="#64748b" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="50" y="225" width="900" height="297" rx="16" fill="#fff" stroke="#88b49a" stroke-width="2"/>
+<text x="72" y="260" class="s">④ 独立 MegaMoE Microbenchmark</text>
+<text x="72" y="290" class="b">固定：模型结构、精度、通信组、路由分布、最大容量；扫描：实际 Token 数或实现参数</text>
+<text x="72" y="327" class="m">每个 Rank 的输入容量（示例）</text>
+<rect x="72" y="342" width="854" height="40" rx="7" fill="#e7edf3" stroke="#c2d0dd"/>
+<rect x="72" y="342" width="427" height="40" rx="7" fill="#459467"/>
+<text x="285" y="368" text-anchor="middle" font-size="16" font-weight="600" fill="white" style="fill:#fff">实际输入：4096 Tokens</text>
+<text x="711" y="368" class="b" text-anchor="middle">未使用容量</text>
+<text x="72" y="405" class="m">0</text><text x="499" y="405" text-anchor="middle" class="m">4096</text><text x="926" y="405" text-anchor="end" class="m">8192 上限</text>
+<rect x="72" y="426" width="404" height="75" rx="10" fill="#eef4fa"/>
+<text x="86" y="453" class="s">无 Profiler 的计时</text><text x="86" y="480" class="b">Warmup / 重复采样 / 正确性</text>
+<rect x="492" y="426" width="434" height="75" rx="10" fill="#eef4fa"/>
+<text x="506" y="453" class="s">NCU + Roofline</text><text x="506" y="480" class="b">算力、访存、Occupancy 与等待</text>
+<path d="M500 524V552" stroke="#64748b" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="50" y="565" width="900" height="75" rx="13" fill="#e3edf8" stroke="#abbfd5"/>
+<text x="72" y="594" class="s">⑤ 回到完整服务：验证局部优化是否改变关键路径</text><text x="72" y="620" class="b">检查输出正确性、TTFT / TPOT、有效吞吐和尾延迟；不能直接把组件加速当成服务加速。</text>
+</svg>
