@@ -6,13 +6,13 @@ title: "从零理解大模型量化：从低精度数值表示到 GPU 推理性�
 date: 2026-12-26 00:00:00 +0800
 lang: zh-CN
 summary: "FP8 换成 FP4，即使 GEMM 快了一倍，端到端为什么只快了 1.54 倍？从一条推理时间线出发，拆解 Scale、W4A16、NVFP4、KV Cache 和 MoE 的实际执行成本。"
-tags: [Quantization, FP8, NVFP4, GPU, Inference, SGLang]
+tags: [Quantization, FP8, NVFP4, GPU, Inference, SGLang, GGUF, llama.cpp]
 permalink: /blog/2026/12/26/llm-quantization-inference/
 ---
 
 <!-- infra-review-start -->
 <details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
-<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 量化 16 问（点击展开）</summary>
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 量化 20 问（点击展开）</summary>
 <div style="padding-top:8px">
 <p style="font-size:.9em">第 1 题来自实际面试，其余为延伸练习。先用 30 秒讲清原理，再展开看追问。文中的时间、容量和性能数字均为算例。</p>
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>从一道实题看端到端性能</strong></summary>
@@ -127,6 +127,34 @@ permalink: /blog/2026/12/26/llm-quantization-inference/
 </details>
 </div>
 </details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>GGUF、端侧部署与量化精度</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>17 · GGUF、Q4_K_M、AWQ 和 FP4 分别属于哪一层？</strong></summary>
+<p><strong>口述参考</strong>　GGUF 是文件容器，Q4_K_M 是混合量化预设，AWQ 是激活感知的权重量化方法，FP4 是低位宽浮点表示的统称。</p>
+<p><strong>追问　一个 GGUF 文件可以是 FP16 吗？</strong></p>
+<p>可以，看文件中每个张量的实际类型。</p>
+<p><strong>工程验证</strong>　读取 GGUF 张量元数据与运行时分派日志，分别确认存储与计算精度。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>18 · Q4_K 每个权重为什么实际占 4.5 bit？</strong></summary>
+<p><strong>口述参考</strong>　256 个编码占 128 字节，8 组局部 Scale/Min 参数占 12 字节，两个全局 FP16 参数占 4 字节，总共 144 字节。</p>
+<p><strong>追问　Q4_K_M 是否固定为 4.85 bit？</strong></p>
+<p>不是固定规格。具体平均值取决于张量选型和模型结构。</p>
+<p><strong>工程验证</strong>　按各张量的元素数和对应块大小核算，再区分文件大小和运行时峰值内存。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>19 · 量化误差为什么会让生成路径发生变化？</strong></summary>
+<p><strong>口述参考</strong>　权重与激活误差会扰动层输出和最终 logits。当原始候选分差较小时，扰动可能改变贪心选择。一旦生成 Token 不同，后续输入也会变化。</p>
+<p><strong>追问　如何控制实验变量？</strong></p>
+<p>固定输入及历史 Token，先测 logits 偏差和 Top-k 排序，再单独测下游任务表现。</p>
+<p><strong>工程验证</strong>　区分内核正确性和模型质量。以同一量化权重的高精度重建做执行参考，以原始模型做质量参考。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>20 · 端侧使用 Q4_K_M 就一定比 FP16 快吗？</strong></summary>
+<p><strong>口述参考</strong>　权重变小可以缓解带宽压力，但解码、动态量化、设备间复制与 fallback 都可能增加开销。是否提速取决于执行内核和真实负载。</p>
+<p><strong>追问　如何结合端侧 VLM 验证？</strong></p>
+<p>独立测视觉编码、投影、LLM Prefill 和 Decode，并检查哪一部分成为关键路径。</p>
+<p><strong>工程验证</strong>　控制图像分辨率、上下文、输出长度和 offload 策略，记录质量、每阶段耗时、峰值显存。</p>
+</details>
+</div>
+</details>
 </div>
 </details>
 <!-- infra-review-end -->
@@ -215,6 +243,22 @@ for group_size in (6, 3):
 
 这里用浮点张量模拟舍入和重建，没有把两个 INT4 编码打包进一个字节。用这段程序可以研究量化误差，无法测量真正的 INT4 显存和吞吐收益。
 
+
+### 量化误差为什么会改变生成结果？
+
+矩阵乘法对权重误差有直接响应。设重建权重为 W + ΔW，固定输入 X 时，输出误差就是 XΔW。若输入也被量化，还会引入 ΔXW 和 ΔXΔW。经过多层残差、非线性和注意力后，最终 logits 的扰动取决于网络结构与输入，误差并不必然逐层单调增长。
+
+假设某一步原始 logits 的前两个候选分别为 6.00 和 5.96，间隔仅 0.04。若量化使它们变为 5.97 和 5.98，贪心解码就会选中另一个 Token。若原本间隔为 5，类似扰动通常不会改变这一步的最大值。更一般地，若每项 logit 的扰动绝对值上界为 ε，原始第一名和第二名的间隔大于 2ε，则贪心选择保持不变。
+
+| 示例 | 候选 A | 候选 B | 贪心结果 |
+|---|---:|---:|---|
+| 原始分布，间隔较大 | 6.00 | 1.00 | A |
+| 量化后 | 5.97 | 1.02 | A |
+| 原始分布，间隔较小 | 6.00 | 5.96 | A |
+| 量化后 | 5.97 | 5.98 | B |
+
+上述是人为构造的 logits 算例。采样解码还会受到概率分布、温度和随机数的影响。自回归中，一次选词变化会改变后续模型输入，可能让代码、数学推理或普通对话走向不同路径。实验时应固定 Token 序列比较 logits，再独立评估生成质量；不能由这个例子断定任何特定任务一定比其他任务更敏感。
+
 ## 三、FP8 和 FP4 怎样表示同一批数？
 
 整数格式共享一个固定格距。浮点格式通过指数和尾数分配刻度，靠近零的地方更密，大数附近更疏。指数位主要决定动态范围，尾数位主要决定有效精度。
@@ -226,6 +270,22 @@ for group_size in (6, 3):
 | FP8 E4M3FN | 1 / 4 / 3 | 448 |
 | FP8 E5M2 | 1 / 5 / 2 | 57,344 |
 | FP4 E2M1 | 1 / 2 / 1 | 6 |
+
+<figure style="margin:1.5em 0">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 310" role="img" aria-label="FP16、BF16、FP8、FP4与INT8的位分配，每格一个bit" style="display:block;width:100%;height:auto;background:#f5f7fa;border-radius:12px;font:16px sans-serif">
+<g transform="translate(0 12)"><text x="12" y="24" fill="#192e44" font-weight="bold">FP16</text><rect x="140" y="2" rx="3" width="26" height="30" fill="#64748b"/><text x="153" y="23" text-anchor="middle" fill="white" font-size="14">S</text><rect x="169" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="182" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="198" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="211" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="227" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="240" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="256" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="269" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="285" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="298" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="314" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="327" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="343" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="356" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="372" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="385" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="401" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="414" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="430" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="443" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="459" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="472" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="488" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="501" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="517" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="530" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="546" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="559" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="575" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="588" y="23" text-anchor="middle" fill="white" font-size="14">M</text></g><g transform="translate(0 55)"><text x="12" y="24" fill="#192e44" font-weight="bold">BF16</text><rect x="140" y="2" rx="3" width="26" height="30" fill="#64748b"/><text x="153" y="23" text-anchor="middle" fill="white" font-size="14">S</text><rect x="169" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="182" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="198" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="211" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="227" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="240" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="256" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="269" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="285" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="298" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="314" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="327" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="343" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="356" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="372" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="385" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="401" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="414" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="430" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="443" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="459" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="472" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="488" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="501" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="517" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="530" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="546" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="559" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="575" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="588" y="23" text-anchor="middle" fill="white" font-size="14">M</text></g><g transform="translate(0 98)"><text x="12" y="24" fill="#192e44" font-weight="bold">FP8 E4M3</text><rect x="140" y="2" rx="3" width="26" height="30" fill="#64748b"/><text x="153" y="23" text-anchor="middle" fill="white" font-size="14">S</text><rect x="169" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="182" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="198" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="211" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="227" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="240" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="256" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="269" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="285" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="298" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="314" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="327" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="343" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="356" y="23" text-anchor="middle" fill="white" font-size="14">M</text></g><g transform="translate(0 141)"><text x="12" y="24" fill="#192e44" font-weight="bold">FP8 E5M2</text><rect x="140" y="2" rx="3" width="26" height="30" fill="#64748b"/><text x="153" y="23" text-anchor="middle" fill="white" font-size="14">S</text><rect x="169" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="182" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="198" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="211" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="227" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="240" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="256" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="269" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="285" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="298" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="314" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="327" y="23" text-anchor="middle" fill="white" font-size="14">M</text><rect x="343" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="356" y="23" text-anchor="middle" fill="white" font-size="14">M</text></g><g transform="translate(0 184)"><text x="12" y="24" fill="#192e44" font-weight="bold">FP4 E2M1</text><rect x="140" y="2" rx="3" width="26" height="30" fill="#64748b"/><text x="153" y="23" text-anchor="middle" fill="white" font-size="14">S</text><rect x="169" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="182" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="198" y="2" rx="3" width="26" height="30" fill="#116b78"/><text x="211" y="23" text-anchor="middle" fill="white" font-size="14">E</text><rect x="227" y="2" rx="3" width="26" height="30" fill="#465f9a"/><text x="240" y="23" text-anchor="middle" fill="white" font-size="14">M</text></g><g transform="translate(0 227)"><text x="12" y="24" fill="#192e44" font-weight="bold">INT8</text><rect x="140" y="2" rx="3" width="26" height="30" fill="#b77924"/><text x="153" y="23" text-anchor="middle" fill="white" font-size="14">I</text><rect x="169" y="2" rx="3" width="26" height="30" fill="#b77924"/><text x="182" y="23" text-anchor="middle" fill="white" font-size="14">I</text><rect x="198" y="2" rx="3" width="26" height="30" fill="#b77924"/><text x="211" y="23" text-anchor="middle" fill="white" font-size="14">I</text><rect x="227" y="2" rx="3" width="26" height="30" fill="#b77924"/><text x="240" y="23" text-anchor="middle" fill="white" font-size="14">I</text><rect x="256" y="2" rx="3" width="26" height="30" fill="#b77924"/><text x="269" y="23" text-anchor="middle" fill="white" font-size="14">I</text><rect x="285" y="2" rx="3" width="26" height="30" fill="#b77924"/><text x="298" y="23" text-anchor="middle" fill="white" font-size="14">I</text><rect x="314" y="2" rx="3" width="26" height="30" fill="#b77924"/><text x="327" y="23" text-anchor="middle" fill="white" font-size="14">I</text><rect x="343" y="2" rx="3" width="26" height="30" fill="#b77924"/><text x="356" y="23" text-anchor="middle" fill="white" font-size="14">I</text></g>
+<text x="12" y="291" fill="#192e44" font-size="14">S 符号　 E 指数　 M 尾数　 I 整数编码（有符号补码）</text>
+</svg>
+<figcaption>图 3　每格一个 bit。BF16 保留更多指数位，FP16 保留更多尾数位；INT8 用整串 bit 编码整数。</figcaption>
+</figure>
+
+<figure style="margin:1.5em 0">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 210" role="img" aria-label="在0到6范围中，均匀整数刻度等间距，E2M1浮点刻度非均匀" style="display:block;width:100%;height:auto;background:#f5f7fa;border-radius:12px;font:16px sans-serif">
+<g fill="#192e44"><text x="18" y="25" font-weight="bold">均匀量化示例（将七个间隔铺在 0–6）</text><text x="18" y="123" font-weight="bold">FP4 E2M1（原始非负数值）</text></g>
+<g transform="translate(0 0)"><path d="M30 56 H590" stroke="#64748b" stroke-width="2"/><circle cx="30" cy="56" r="4.8" fill="#465f9a"/><text x="30" y="80" fill="#192e44" text-anchor="middle" font-size="13">0</text><circle cx="110" cy="56" r="4.8" fill="#465f9a"/><text x="110" y="80" fill="#192e44" text-anchor="middle" font-size="13">0.86</text><circle cx="190" cy="56" r="4.8" fill="#465f9a"/><text x="190" y="80" fill="#192e44" text-anchor="middle" font-size="13">1.71</text><circle cx="270" cy="56" r="4.8" fill="#465f9a"/><text x="270" y="80" fill="#192e44" text-anchor="middle" font-size="13">2.57</text><circle cx="350" cy="56" r="4.8" fill="#465f9a"/><text x="350" y="80" fill="#192e44" text-anchor="middle" font-size="13">3.43</text><circle cx="430" cy="56" r="4.8" fill="#465f9a"/><text x="430" y="80" fill="#192e44" text-anchor="middle" font-size="13">4.29</text><circle cx="510" cy="56" r="4.8" fill="#465f9a"/><text x="510" y="80" fill="#192e44" text-anchor="middle" font-size="13">5.14</text><circle cx="590" cy="56" r="4.8" fill="#465f9a"/><text x="590" y="80" fill="#192e44" text-anchor="middle" font-size="13">6</text></g><g transform="translate(0 98)"><path d="M30 56 H590" stroke="#64748b" stroke-width="2"/><circle cx="30" cy="56" r="4.8" fill="#116b78"/><text x="30" y="80" fill="#192e44" text-anchor="middle" font-size="13">0</text><circle cx="76.66666666666666" cy="56" r="4.8" fill="#116b78"/><text x="76.66666666666666" y="80" fill="#192e44" text-anchor="middle" font-size="13">0.5</text><circle cx="123.33333333333333" cy="56" r="4.8" fill="#116b78"/><text x="123.33333333333333" y="80" fill="#192e44" text-anchor="middle" font-size="13">1</text><circle cx="170" cy="56" r="4.8" fill="#116b78"/><text x="170" y="80" fill="#192e44" text-anchor="middle" font-size="13">1.5</text><circle cx="216.66666666666666" cy="56" r="4.8" fill="#116b78"/><text x="216.66666666666666" y="80" fill="#192e44" text-anchor="middle" font-size="13">2</text><circle cx="310" cy="56" r="4.8" fill="#116b78"/><text x="310" y="80" fill="#192e44" text-anchor="middle" font-size="13">3</text><circle cx="403.3333333333333" cy="56" r="4.8" fill="#116b78"/><text x="403.3333333333333" y="80" fill="#192e44" text-anchor="middle" font-size="13">4</text><circle cx="590" cy="56" r="4.8" fill="#116b78"/><text x="590" y="80" fill="#192e44" text-anchor="middle" font-size="13">6</text></g>
+</svg>
+<figcaption>图 4　将八个非负均匀刻度与 FP4 的八个非负数值放到相同区间。真实 INT8 的刻度更多，此处专门展示间距差别。</figcaption>
+</figure>
 
 浮点格式也需要考虑 Scale。例如用 E4M3FN 量化最大绝对值为 1.5 的非零张量，一种简单做法是取 `s = 1.5 / 448`，把 `x / s` 转成 FP8，重建时再乘 s。查看代码时要留意，有的实现保存的是这个 s，有的保存其倒数。
 
@@ -348,7 +408,71 @@ MLA 要按实际缓存的压缩表示核算。混合线性注意力模型还要�
 
 这三个结果可以同时成立。把数值质量、固定负载延迟和固定预算下的服务容量分别报出来，才能判断这次量化到底值在哪里。
 
+
+## 九、GGUF 与 K-quants：端侧量化的表示和执行
+
+在 llama.cpp 生态中，经常看到模型文件名形如 Q4_K_M.gguf；在数据中心部署中，更常讨论 FP8、NVFP4、AWQ 与 GPTQ。理解这些名词需要明确文件容器、张量编码、量化策略和实际内核之间的关系。
+
+| 层级 | 例子 | 作用 |
+|---|---|---|
+| 文件容器 | GGUF、Safetensors | 保存张量及约定的元数据 |
+| 数值表示 | BF16、INT8、E4M3、E2M1 | 定义数值编码 |
+| 张量级量化类型 | Q4_0、Q4_K、Q6_K、Q8_0 | 定义块内编码、缩放和布局 |
+| 整模型量化预设 | Q4_K_M、Q5_K_M | 按张量类型选择量化精度 |
+| 量化方法 | AWQ、GPTQ、SmoothQuant | 控制某种低位宽表示的精度损失 |
+| 执行后端 | llama.cpp/ggml、Marlin、DeepGEMM | 将特定布局映射到计算内核 |
+
+[GGUF 规范](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) 定义头部、键值元数据、张量信息及张量数据。文件中的各张量可以拥有不同 ggml 类型；全精度或混合精度权重也可以装进 GGUF。模型文件的格式不能保证某一种计算精度或设备加速。
+
+### Q4_K 的 4.5 bit 是怎么来的？
+
+以 [ggml-common.h](https://github.com/ggml-org/llama.cpp/blob/master/ggml/src/ggml-common.h) 中的常见块定义为例。Q4_K 每 256 个权重组成一个 Super-block，内部有 8 组，每组 32 个元素。每组使用局部线性映射进行重建。设 d、dmin 为两个 FP16 全局尺度，s_j、m_j 是该组的 6-bit 局部参数，q 是 4-bit 无符号编码，重建可写为
+
+```text
+w_hat = d × s_j × q − dmin × m_j
+```
+
+这里的 dmin 是 Min 参数的缩放尺度；具体参数编码依 ggml 实现解包。它不是前文对称 INT4 中每组只有单一 Scale 的方案。
+
+<figure style="margin:1.5em 0"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 246" role="img" aria-label="Q4_K的256个元素分成八个32元素小块，存储128字节编码12字节局部参数4字节全局尺度" style="display:block;width:100%;height:auto;background:#f5f7fa;border-radius:12px;font:16px sans-serif">
+<g fill="#192e44"><text x="20" y="27" font-weight="bold">Q4_K · 256 weights = 8 × 32</text><text x="20" y="116">Super-block 序列化组成（按字节比例）</text></g>
+<rect x="20" y="42" width="68" height="42" rx="4" fill="#116b78"/><text x="54" y="69" text-anchor="middle" fill="white">32</text><rect x="93" y="42" width="68" height="42" rx="4" fill="#465f9a"/><text x="127" y="69" text-anchor="middle" fill="white">32</text><rect x="166" y="42" width="68" height="42" rx="4" fill="#116b78"/><text x="200" y="69" text-anchor="middle" fill="white">32</text><rect x="239" y="42" width="68" height="42" rx="4" fill="#465f9a"/><text x="273" y="69" text-anchor="middle" fill="white">32</text><rect x="312" y="42" width="68" height="42" rx="4" fill="#116b78"/><text x="346" y="69" text-anchor="middle" fill="white">32</text><rect x="385" y="42" width="68" height="42" rx="4" fill="#465f9a"/><text x="419" y="69" text-anchor="middle" fill="white">32</text><rect x="458" y="42" width="68" height="42" rx="4" fill="#116b78"/><text x="492" y="69" text-anchor="middle" fill="white">32</text><rect x="531" y="42" width="68" height="42" rx="4" fill="#465f9a"/><text x="565" y="69" text-anchor="middle" fill="white">32</text>
+<rect x="20" y="132" width="16" height="32" fill="#b77924"/><rect x="36" y="132" width="48" height="32" fill="#64748b"/><rect x="84" y="132" width="512" height="32" fill="#116b78"/>
+<g fill="#192e44" font-size="14"><text x="20" y="191">■ 4 B 全局尺度</text><text x="212" y="191">■ 12 B 局部分组参数</text><text x="440" y="191">■ 128 B 量化编码</text></g>
+<text x="310" y="227" fill="#192e44" text-anchor="middle" font-weight="bold">144 B × 8 / 256 = 4.5 bit/weight</text>
+</svg><figcaption>图 5　根据 ggml 的块结构绘制。8 组分别拥有 6-bit Scale 和 Min 参数，另外由两个 FP16 参数统一缩放。图示不代表具体 nibble 的交错顺序。</figcaption></figure>
+
+| 类型 | 每块权重 | 编码字节 | 块参数字节 | 有效位宽 |
+|---|---:|---:|---:|---:|
+| Q4_0 | 32 | 16 | 2 | 4.5 |
+| Q4_K | 256 | 128 | 16 | 4.5 |
+| Q6_K | 256 | 192 | 18 | 6.5625 |
+| Q8_0 | 32 | 32 | 2 | 8.5 |
+
+Q4_0 采用每 32 元素一份 FP16 Scale，Q4_K 则在相同平均位宽下采用更复杂的分组参数表达。Q8_0 额外存一个 FP16 Scale，实际不是严格 8 bit/weight。表格按张量块计算，不含文件头、对齐、非量化张量与其他运行时成本。
+
+### Q4_K_M 和 AWQ 是一回事吗？
+
+Q4_K 是张量级格式，Q4_K_M 则是以 Q4_K 为主的混合量化预设。[llama-quant.cpp](https://github.com/ggml-org/llama.cpp/blob/master/src/llama-quant.cpp) 中可以看到部分 Attention V、FFN Down 张量会采用 Q6_K；具体规则随模型架构、层号和量化选项变化。不能认为 embedding、lm_head 或所有注意力层都固定用 6 bit。AWQ 利用校准激活确定权重量化的缩放策略，两者处在不同层级。llama.cpp 的 importance matrix 也可以利用校准数据辅助量化，但不能因为都利用激活信息就将它等同于 AWQ。
+
+假设一个 27B 模型全量 FP16 权重占 54 GB（十进制），纯 Q4_K 理想块载荷约为 15.19 GB；若实际混合格式平均 4.85 bit/weight，则约为 16.37 GB（15.25 GiB）。4.85 只是便于算账的假设，需要用具体 GGUF 文件的张量类型和大小重新核算。还要预留 KV Cache、激活、计算缓冲区、GPU/CPU 间可能存在的副本，以及 VLM 的视觉编码器和投影层。模型文件能装进显存，并不必然意味着目标上下文和并发都能正常运行。
+
+### 为什么端侧 Q4_K_M 和原生 NVFP4 性能路线不同？
+
+| 维度 | GGUF Q4_K_M | NVFP4 |
+|---|---|---|
+| 编码 | 以 K-quants 分组整数量化为主 | E2M1 浮点加分层 Scale |
+| 精度粒度 | 每张量选择不同类型，块内再缩放 | 典型每 16 个元素共享块级 Scale |
+| 执行 | 由 ggml 的 CPU/GPU/NPU 后端决定 | 匹配硬件与内核可执行原生块缩放 FP4 GEMM |
+| 主要收益来源 | 更少的权重存储与读取，适配后端计算路径 | 更少的数据搬运、原生低精度算力 |
+
+CPU 后端可能动态把激活转成匹配的整数块再做点积，GPU 后端可能在片上解码后做高精度乘法，也可能选择专门的量化矩阵乘法。具体以实际 backend 为准；不能把所有 GGUF 模型都归结为反量化到 FP16，也不能从文件体积推断理论 FLOP/s。
+
+在端侧 VLM 的部署中，建议分别测视觉编码、跨模态投影、LLM Prefill、Decode 的耗时和峰值显存。量化 LLM 的线性层后，如果图像特征抽取仍占主要延迟，整条视觉请求的收益依旧受关键路径约束。若使用异构 NPU 或 CPU fallback，还需检查 Host/Device 数据交换与算子支持。做对照时固定图像分辨率、输入输出 Token 数、模型版本和 offload 策略，分别评估分拣任务质量、首响应时间、生成速度和内存预算。
+
 ## 延伸阅读
+
+- 补充内容的阅读线索来自叩叮帽CodingMore《FP16、FP8、INT8、INT4、GGUF 啥区别？一张比特图看懂量化丢了啥！》视频笔记（2026-12-21）；块布局与量化预设以本文链接的 ggml/llama.cpp 源码为准。示意图和算例为本文独立绘制。
 
 - [AIInfraGuide · 第 4 章 量化](https://caomaolufei.github.io/AIInfraGuide/inference/模块四-推理优化/第4章-量化/第4章-量化/) 提供量化基础、算法和部署选型的系统介绍。
 - [NVIDIA Transformer Engine · NVFP4](https://docs.nvidia.com/deeplearning/transformer-engine/features/low_precision_training/nvfp4/nvfp4.html) 介绍分层 Scale 和格式定义。
