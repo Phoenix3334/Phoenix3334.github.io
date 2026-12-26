@@ -18,10 +18,10 @@ permalink: /blog/2026/12/26/llm-quantization-inference/
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>从一道实题看端到端性能</strong></summary>
 <div style="padding:8px 0 0">
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · FP8 换成 FP4，理论峰值翻倍，为什么端到端只快了一点几倍？</strong></summary>
-<p><strong>口述参考</strong>　我会先问测的是固定负载下的延迟，还是最大吞吐。对固定形状的稠密 GEMM，乘加次数没变。即使这张卡在相同稀疏性口径下的 FP4 峰值是 FP8 的两倍，实际还要看是否走了原生指令、能否喂满计算单元，以及量化和读 Scale 花了多久。再看整条请求里，哪些时间真的能省掉。</p>
+<p><strong>口述参考</strong>　我会分硬件、算子和系统三个层面回答。首先确认硬件和内核真正支持原生 FP4 Tensor Core 计算，而非仅把权重存成 FP4 后解包成高精度计算。相同矩阵形状下的数学乘加次数不变，峰值 FLOP/s 翻倍只是硬件上限。其次根据 Roofline，小并发 Decode 权重复用少，通常偏访存受限，量化收益主要来自搬运量下降；大并发的有效 M 增大，权重复用提高，进入计算受限区间后，原生低精度算力的优势更容易发挥。Scale、动态激活量化、布局和硬件利用率会影响实际 GEMM 加速比。最后根据阿姆达尔定律，即使 GEMM 快两倍，Attention、通信、调度等其余开销也不一定同比缩短；有重叠时要分析关键路径。因此端到端只提升一点几倍很正常。</p>
 <p><strong>追问　能现场估一个上限吗？</strong></p>
 <p>假设 100 ms 中有 70 ms 是串行 GEMM，这部分实测快了两倍，整步就要 35 + 30 = 65 ms，加速 1.54 倍。即使把它完全消掉，上限也只有 100 / 30 ≈ 3.33 倍。这是阿姆达尔定律的串行模型。</p>
-<p><strong>工程验证</strong>　对同一批输入依次计时纯 GEMM、含在线量化的线性层和完整推理。三次测量之间的差距能定位收益消失在哪一层。</p>
+<p><strong>工程验证</strong>　固定 N、K，从小到大扫描 M（MoE 取每专家实际 Token 数），分别测纯 GEMM、包含在线量化和布局转换的完整算子、端到端推理。用 Nsight Compute 确认原生指令、带宽与计算利用率，再用 Nsight Systems 检查通信重叠和关键路径。固定工作负载与固定显存预算分别比较 TTFT、TPOT、达标吞吐。</p>
 </details>
 <details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · Profiler 里 GEMM 占 70%，能直接套阿姆达尔定律吗？</strong></summary>
 <p><strong>口述参考</strong>　我会先看分母。按 Kernel 累计时长统计的占比，会把不同流上同时执行的工作都算进去。请求延迟要沿依赖关系看谁最后完成。</p>
