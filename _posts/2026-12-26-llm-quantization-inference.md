@@ -10,6 +10,127 @@ tags: [Quantization, FP8, NVFP4, GPU, Inference, SGLang]
 permalink: /blog/2026/12/26/llm-quantization-inference/
 ---
 
+<!-- infra-review-start -->
+<details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 量化 16 问（点击展开）</summary>
+<div style="padding-top:8px">
+<p style="font-size:.9em">第 1 题来自实际面试，其余为延伸练习。先用 30 秒讲清原理，再展开看追问。文中的时间、容量和性能数字均为算例。</p>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>从一道实题看端到端性能</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>01 · FP8 换成 FP4，理论峰值翻倍，为什么端到端只快了一点几倍？</strong></summary>
+<p><strong>口述参考</strong>　我会先问测的是固定负载下的延迟，还是最大吞吐。对固定形状的稠密 GEMM，乘加次数没变。即使这张卡在相同稀疏性口径下的 FP4 峰值是 FP8 的两倍，实际还要看是否走了原生指令、能否喂满计算单元，以及量化和读 Scale 花了多久。再看整条请求里，哪些时间真的能省掉。</p>
+<p><strong>追问　能现场估一个上限吗？</strong></p>
+<p>假设 100 ms 中有 70 ms 是串行 GEMM，这部分实测快了两倍，整步就要 35 + 30 = 65 ms，加速 1.54 倍。即使把它完全消掉，上限也只有 100 / 30 ≈ 3.33 倍。这是阿姆达尔定律的串行模型。</p>
+<p><strong>工程验证</strong>　对同一批输入依次计时纯 GEMM、含在线量化的线性层和完整推理。三次测量之间的差距能定位收益消失在哪一层。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>02 · Profiler 里 GEMM 占 70%，能直接套阿姆达尔定律吗？</strong></summary>
+<p><strong>口述参考</strong>　我会先看分母。按 Kernel 累计时长统计的占比，会把不同流上同时执行的工作都算进去。请求延迟要沿依赖关系看谁最后完成。</p>
+<p><strong>追问　假如计算和通信同时开始呢？</strong></p>
+<p>计算 70 ms，通信 50 ms，下游等两者完成后再跑 30 ms。计算降到 35 ms 后，通信决定下游起点，整步从 100 降到 80 ms，只快 1.25 倍。</p>
+<p><strong>工程验证</strong>　在 Nsight Systems 里从下游 Kernel 往前追 event 和跨卡同步，检查最慢 rank。再把 GEMM 压到 20 ms，在这个例子里也省不下更多时间。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>03 · 为什么小 Batch 下 W4A16 可能赢，大 Batch 下 W8A8 又反超？</strong></summary>
+<p><strong>口述参考</strong>　小 Batch 时一份权重只服务少量 Token，读权重很贵。W4A16 能少搬数据。M 增大后权重复用提高，计算吞吐逐渐重要，原生 W8A8 有机会超过需要解包后做 16 位乘法的实现。</p>
+<p><strong>追问　怎么用 Roofline 解释？</strong></p>
+<p>只算读取一次权重的流量，算术强度约为 2M/b，b 是每个权重的字节数。实际还要补上激活、输出、Scale 和重复读取。</p>
+<p><strong>工程验证</strong>　固定 N、K 扫 M，分别看 HBM 吞吐和 Tensor Core 利用率。MoE 要按每个专家收到的 Token 数选 M。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>04 · 吞吐涨了，单请求 TPOT 没变，量化有效吗？</strong></summary>
+<p><strong>口述参考</strong>　可能有效。权重变小后，运行时可以把空出的显存分给缓存池，单步容纳更多请求。每条请求的速度接近原来，整个服务每秒仍能交付更多 Token。</p>
+<p><strong>追问　怎么证明收益来自容量？</strong></p>
+<p>固定并发测一次，再固定显存预算和延迟目标逐渐提高到达率。两组都保持输入输出分布一致。</p>
+<p><strong>工程验证</strong>　记录 KV 可用块数、实际运行批大小、排队时间和达标吞吐。若批大小没有变化，就要重新检查原因。</p>
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>数值表示与量化算法</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>05 · Scale 和 Zero Point 分别解决什么问题？</strong></summary>
+<p><strong>口述参考</strong>　均匀整数量化用 Scale 定义相邻刻度的间隔，用 Zero Point 指定实数零落在哪个编码。重建时计算 s × (q − z)。两个原值落到同一个编码后，反量化只能恢复那一个刻度。</p>
+<p><strong>追问　Scale 越小越好吗？</strong></p>
+<p>步长变小会降低舍入误差，也会缩小可表示范围，导致更多大值被截断。</p>
+<p><strong>工程验证</strong>　对称 INT4 用 −7 到 7 时，若最大绝对值是 100，步长约 14.29，0.5 会变成 0。检查重建误差时也要统计截断比例。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>06 · Per-token 和 Per-block 对 GEMM 有什么影响？</strong></summary>
+<p><strong>口述参考</strong>　激活每行一个 Scale、权重每个输出通道一个 Scale 时，一个输出元素的整条点积共享缩放系数，可以在末尾缩放。沿 K 分块以后，每段局部和可能有不同系数。</p>
+<p><strong>追问　能把所有块加完再乘一个 Scale 吗？</strong></p>
+<p>两个局部和都是 100，系数为 0.01 和 0.04，正确结果为 5。若统一用第一块的系数就得到 2。</p>
+<p><strong>工程验证</strong>　做 TP 分片或权重重排时，给相邻块设置明显不同的 Scale，对照逐块重建的结果。所有 Scale 都设为 1 会掩盖索引错误。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>07 · FP8 也是浮点数，为什么还要缩放？NVFP4 和 MXFP4 又差在哪？</strong></summary>
+<p><strong>口述参考</strong>　指数位提供动态范围，但编码仍然有限。缩放让当前这组数据用上更合适的刻度。两种 FP4 都使用 E2M1，NVFP4 通常每 16 个值共享 E4M3 Scale，另有全局缩放，MXFP4 每 32 个值共享 E8M0 Scale。</p>
+<p><strong>追问　FP8 换 NVFP4，权重显存能减半吗？</strong></p>
+<p>16 个 FP4 值占 8 字节，加上 1 字节块级 Scale，共 9 字节。相对 16 字节的纯 FP8 载荷，压缩比约 1.78。</p>
+<p><strong>工程验证</strong>　实际比较要把两边的 Scale、对齐、保留高精度的层和运行时额外副本分别计入。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>08 · PTQ 和 QAT 怎么选？动态量化一定要训练吗？</strong></summary>
+<p><strong>口述参考</strong>　PTQ 直接处理训练好的模型。QAT 在训练或微调时让模型适应量化误差。动态量化描述推理时根据输入算 Scale，和是否训练是两个维度。</p>
+<p><strong>追问　一个模型能同时用 PTQ 和动态量化吗？</strong></p>
+<p>可以。部署前量化权重，运行时再按 Token 计算激活 Scale。</p>
+<p><strong>工程验证</strong>　先用代表性样本校准，另留独立评估集。如果质量下降，逐层恢复高精度定位敏感模块，再判断是否值得做 QAT。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>09 · SmoothQuant、GPTQ、AWQ 的区别怎么讲？</strong></summary>
+<p><strong>口述参考</strong>　SmoothQuant 把激活离群通道缩小，并对权重对应通道做逆向补偿。GPTQ 用近似二阶信息让剩余权重补偿已量化部分的误差。AWQ 根据激活分布找重要通道，搜索能保护它们的缩放。</p>
+<p><strong>追问　AWQ 是否必须把重要权重保留成 FP16？</strong></p>
+<p>不必。等价缩放能改变权重落在量化刻度上的位置，仍可统一存成低位宽。</p>
+<p><strong>工程验证</strong>　比较 GPTQ 和 AWQ 时，先统一位宽、分组大小、基础模型和测试集。若两者走了不同 Kernel，速度差还包含后端实现的影响。</p>
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>推理引擎、缓存与多卡通信</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>10 · SGLang 加载了 FP8 Checkpoint，怎么确认实际跑了 FP8 GEMM？</strong></summary>
+<p><strong>口述参考</strong>　我会从某个具体的线性层查起。先读量化配置、权重和 Scale 的形状，再看加载后是否重排、前向激活是什么精度、最终分派到哪个后端。Checkpoint 只能说明磁盘上的表示。</p>
+<p><strong>追问　看到权重是 FP8 还可能走什么路径？</strong></p>
+<p>可能只压缩权重，执行时先转换再用 16 位乘法。模型里不同层也可能选择不同实现。</p>
+<p><strong>工程验证</strong>　在固定版本上对照 <a href="https://github.com/sgl-project/sglang/tree/main/python/sglang/srt/layers/quantization">SGLang 量化实现</a> 和实际 trace，分别检查 Prefill、Decode 的代表形状。必要时用 Nsight Compute 核实指令和操作数类型。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>11 · 权重量化和 KV Cache 量化，哪个更能提高并发？</strong></summary>
+<p><strong>口述参考</strong>　先看常驻权重和每个请求新增的缓存各占多少。前者决定还能划多少显存给缓存池，后者决定一个请求要消耗多少池空间。</p>
+<p><strong>追问　现场怎么算一条 32K 请求的 KV？</strong></p>
+<p>全注意力 GQA 取 32 层、8 个 KV 头、头维 128、BF16。每 Token 是 2 × 32 × 8 × 128 × 2 字节，即 128 KiB。32,768 个 Token 合计 4 GiB，FP8 理想载荷为 2 GiB。</p>
+<p><strong>工程验证</strong>　按每卡实际切分核算，并扣掉分配粒度和元数据。再用相同请求长度做并发扫描，检查先触及的是显存还是时延上限。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>12 · 混合线性注意力模型把 KV 改成 FP8，为什么并发没翻倍？</strong></summary>
+<p><strong>口述参考</strong>　全注意力层的历史缓存和线性注意力层的递归状态要分开算。前者通常随上下文增长，后者可能按序列或状态槽分配，还可能有卷积状态与投机验证临时空间。</p>
+<p><strong>追问　如果还有 KV 空闲，请求为什么进不来？</strong></p>
+<p>若独立状态池已经没有可用槽，调度器仍无法给新请求分配完整状态。</p>
+<p><strong>工程验证</strong>　固定请求数改变上下文长度，再固定长度改变请求数。分别记录 KV 块、状态槽和调度上限，观察哪个资源先耗尽。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>13 · MoE 专家换成 FP4，EP All-to-All 会一起变快吗？</strong></summary>
+<p><strong>口述参考</strong>　专家权重通常驻留在本地，跨卡交换的是路由后的 Token 激活及相关元数据。权重变小，发送缓冲区的 dtype 和元素数量可能都没变。</p>
+<p><strong>追问　通信占比上升能说明网络变慢吗？</strong></p>
+<p>不能。GEMM 缩短会改变总耗时，也可能让原来被计算覆盖的通信暴露出来。</p>
+<p><strong>工程验证</strong>　对比各 rank 的实际消息字节数、通信绝对时长、专家负载和未隐藏的等待。发送激活也量化时，还要算 Scale、打包和接收端恢复成本。</p>
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>项目追问与实验设计</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>14 · RoPE 和 FP8 量化融合，具体省掉了什么？</strong></summary>
+<p><strong>口述参考</strong>　如果原路径先把 RoPE 结果写成 BF16，再由量化 Kernel 读回，融合就有机会让中间结果留在片上，同时少启动一次 Kernel。收益来自省掉这次往返。</p>
+<p><strong>追问　一百万个 BF16 元素能少搬多少？</strong></p>
+<p>一次写加一次读是 4 MB 逻辑流量。缓存命中会改变实际 HBM 流量。若要动态求组内最大值，还需要归约和暂存。</p>
+<p><strong>工程验证</strong>　用同一输入和缩放规则对照未融合路径，分别检查旋转结果、Scale、量化编码与重建误差。再看寄存器、溢出访存和完整路径延迟。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>15 · 量化 Microbenchmark 怎么设计，才能解释线上表现？</strong></summary>
+<p><strong>口述参考</strong>　我会对同一组形状测两轮。第一轮提前准备低精度输入，单测 GEMM。第二轮从相同的 BF16 输入开始，把动态量化、重排和输出转换都计进去。最后回到服务测相同的工作负载。</p>
+<p><strong>追问　M、N、K 怎么选？</strong></p>
+<p>N、K 取实际分片后的层形状。M 取线上 Prefill 块、Decode 活跃 Token 或各专家收到的 Token 数，额外覆盖对齐边界两侧。</p>
+<p><strong>工程验证</strong>　预热后重复计时，保证结束事件覆盖所有相关流。报告中位数和波动，并注明后端、图捕获与计时范围。单独计时的 Kernel 之和不能替代多流墙钟时间。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>16 · 量化后输出变了，如何区分实现错误和正常精度损失？</strong></summary>
+<p><strong>口述参考</strong>　我会建立两条参考。先用同一份低精度编码和 Scale 在高精度下重建并计算，验证 Kernel。再用原始 BF16 模型评估量化本身造成的质量变化。</p>
+<p><strong>追问　为什么不能只看生成文本是否一致？</strong></p>
+<p>自回归生成中，前面一次选词不同会改变后续输入。长文本分叉很难直接定位第一处数值偏差。</p>
+<p><strong>工程验证</strong>　先固定 Token 序列，逐层比较输出和 logits。若只有跨分片或分块边界异常，优先查布局和 Scale 索引。实现对齐后，再报告独立任务集和长上下文检索表现。</p>
+</details>
+</div>
+</details>
+</div>
+</details>
+<!-- infra-review-end -->
+
 一次推理花了 100 ms，其中 70 ms 用于能切换到 FP4 的矩阵乘法。假设换完以后，这些矩阵乘法真的只要 35 ms，剩下的 30 ms 原封不动。最终耗时是多少？
 
 答案是 65 ms。局部加速了 2 倍，端到端加速了 **100 / 65 ≈ 1.54 倍**。
