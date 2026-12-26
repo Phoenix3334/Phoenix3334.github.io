@@ -12,7 +12,7 @@ permalink: /blog/2026/12/26/llm-quantization-inference/
 
 <!-- infra-review-start -->
 <details id="infra-review" style="border:1px solid var(--line,#d5dce0);border-radius:8px;padding:12px 16px;margin:18px 0 26px">
-<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 量化 20 问（点击展开）</summary>
+<summary style="cursor:pointer;font-weight:700">AI Infra 面试速查 · 量化 22 问（点击展开）</summary>
 <div style="padding-top:8px">
 <p style="font-size:.9em">第 1 题来自实际面试，其余为延伸练习。先用 30 秒讲清原理，再展开看追问。文中的时间、容量和性能数字均为算例。</p>
 <details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>从一道实题看端到端性能</strong></summary>
@@ -152,6 +152,22 @@ permalink: /blog/2026/12/26/llm-quantization-inference/
 <p><strong>追问　如何结合端侧 VLM 验证？</strong></p>
 <p>独立测视觉编码、投影、LLM Prefill 和 Decode，并检查哪一部分成为关键路径。</p>
 <p><strong>工程验证</strong>　控制图像分辨率、上下文、输出长度和 offload 策略，记录质量、每阶段耗时、峰值显存。</p>
+</details>
+</div>
+</details>
+<details class="hybrid-question" style="margin:10px 0"><summary style="cursor:pointer"><strong>硬件原生加速与工程选型</strong></summary>
+<div style="padding:8px 0 0">
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>21 · 工程上为什么要优先选择硬件原生低精度 Tensor Core？</strong></summary>
+<p><strong>口述参考</strong>　我会先看硬件和推理引擎是否支持相应乘法精度。Hopper 优先评估 FP8 W8A8，Blackwell 优先评估 NVFP4/MXFP4 原生低精度路径。只压缩权重的方案通常主要节省显存和访存，不必然提高矩阵乘法峰值。</p>
+<p><strong>追问　FP4 Checkpoint 在 Hopper 上就是 FP4 原生计算吗？</strong></p>
+<p>不是。可能走 W4A16 解包后执行 BF16 乘法，具体看实际 Kernel。</p>
+<p><strong>工程验证</strong>　固定 M/N/K 对比纯 GEMM 和完整量化路径，并用 profiler 核实计算精度、内核选择与 Tensor Core 利用率。</p>
+</details>
+<details class="hybrid-question"><summary style="cursor:pointer"><strong>22 · 为什么硬件支持原生 FP8，实际服务仍可能选择 W4A16？</strong></summary>
+<p><strong>口述参考</strong>　原生 FP8 算力更高，但权重占用较大可能挤压缓存和有效并发。若工作负载无法进入计算受限区间，W4A16 的容量与带宽收益可能更重要。</p>
+<p><strong>追问　如何判断小并发和大并发时谁更快？</strong></p>
+<p>用 Roofline 估计访存与计算约束，扫描实际 M；再按阿姆达尔定律与关键路径核算服务收益。</p>
+<p><strong>工程验证</strong>　固定负载测 TTFT、TPOT，再固定显存与 SLO 测达标吞吐，并记录 KV、状态池与实际运行批大小。</p>
 </details>
 </div>
 </details>
@@ -469,6 +485,34 @@ Q4_K 是张量级格式，Q4_K_M 则是以 Q4_K 为主的混合量化预设。[l
 CPU 后端可能动态把激活转成匹配的整数块再做点积，GPU 后端可能在片上解码后做高精度乘法，也可能选择专门的量化矩阵乘法。具体以实际 backend 为准；不能把所有 GGUF 模型都归结为反量化到 FP16，也不能从文件体积推断理论 FLOP/s。
 
 在端侧 VLM 的部署中，建议分别测视觉编码、跨模态投影、LLM Prefill、Decode 的耗时和峰值显存。量化 LLM 的线性层后，如果图像特征抽取仍占主要延迟，整条视觉请求的收益依旧受关键路径约束。若使用异构 NPU 或 CPU fallback，还需检查 Host/Device 数据交换与算子支持。做对照时固定图像分辨率、输入输出 Token 数、模型版本和 offload 策略，分别评估分拣任务质量、首响应时间、生成速度和内存预算。
+
+
+## 十、工程选型：优先利用硬件原生 Tensor Core 加速
+
+数据中心推理的目标通常是在质量和 SLO 约束下最大化有效吞吐。实际选型首先检查硬件支持的计算精度，以及推理框架是否具有匹配模型结构和量化布局的原生内核。例如 Hopper 的 H100/H200、H20 可以执行 FP8 Tensor Core 运算，Blackwell 的 B200/B300、GB300 进一步支持原生 FP4。具体型号的峰值吞吐、带宽、可用内核并不相同。Ascend 等异构平台则应检查其矩阵计算单元和 CANN/推理框架的具体低精度执行支持，不能直接套用 NVIDIA 的类型名称。
+
+| 方案 | 27B 权重占用（理论 GB） | 主要执行路径 | 选型建议 |
+|---|---:|---|---|
+| BF16 / FP16 | 54.0 | 原生 16-bit 矩阵乘法 | 高精度基线、敏感模块 |
+| FP8 W8A8 | 27.0 + Scale | 原生 FP8 Tensor Core（如 Hopper） | 数据中心常用候选，先验证模型质量与内核 |
+| NVFP4 W4A4 | 约 15.19 + 全局 Scale | Blackwell 原生块缩放 FP4 | Blackwell 优先评估，尤其是计算受限负载 |
+| INT8 W8A8 | 27.0 + Scale/Zero Point（如有） | 支持时原生 INT8 矩阵乘法 | 适合具有成熟 INT8 后端的平台 |
+| AWQ / GPTQ W4A16 | 13.5 + Scale/Zero Point（如有） | 常见路径为片上解包并执行 16-bit 乘法 | 显存不足或权重带宽受限时评估 |
+| GGUF Q8_0 | 约 28.69 | 由 ggml 后端选择 | 本地及异构端侧部署候选 |
+| GGUF Q4_K_M | 若平均 4.85 bit，则约 16.37 | 混合张量编码，由后端执行 | 容量受限的端侧部署候选 |
+| GGUF Q2_K / Q3_K | 依块结构和混合预设计算 | 低比特压缩与相应内核 | 仅在容量有强约束时评估，并单独检查质量 |
+
+表中以全部 27B 参数采用指定编码为算例，使用十进制 GB；不含 KV Cache、工作区、非量化层、设备副本和其他元数据。NVFP4 计入每 16 个元素的 8-bit 局部 Scale；Q8_0 按 8.5 bit/weight 算；Q4_K_M 使用假定的平均位宽。模型质量不能统一写成“保留 98% 智商”或“99.8% 无损”，需要在明确的模型、校准集、任务、精度基线和评估口径下实测。
+
+### 从 Roofline 出发选择原生计算还是 Weight-only
+
+小并发 Decode 时，权重读取的流量较大，降低存储位宽即使不改变乘法精度也可能很有效。大并发或大块 Prefill 时，权重能被更多 Token 复用；当 GEMM 接近计算受限区间，原生低精度 Tensor Core 的优势通常更容易转化为实际性能。同时要检查量化、Scale、布局转换、累加与 epilogue 的成本。
+
+以同一组 M、N、K 为例，优先比较原生低精度 GEMM，并沿 M 轴从小 Batch 扫描至服务中的实际批大小。对于 MoE，M 应按专家接收的 Token 数量取值。随后再用 Nsight Systems 观察可加速区域对关键路径的贡献，根据阿姆达尔定律及计算通信重叠分析端到端收益。
+
+**原生低精度加速是优先验证的路径，而非不受条件限制的最优解。** 一个直接反例来自 [NVIDIA Nemotron 3 Ultra 技术报告 §4.6](https://research.nvidia.com/labs/nemotron/files/NVIDIA-Nemotron-3-Ultra-Technical-Report.pdf#page=46)。同一个 NVFP4 Checkpoint 在 Blackwell 上使用原生 W4A4，在 Hopper 上使用 W4A16。报告中 8 卡 H100 的 W4A16 配置为 KV、Mamba 状态和激活留出了更多显存，相关工作点的吞吐—用户延迟前沿不弱于 W8A8。这是特定大模型和容量条件下的实测案例，不能推广成所有 Hopper 上 W4A16 都优于 FP8。它同时说明了为何还需比较固定工作负载与固定显存预算下的结果。
+
+选型时可查阅 [NVIDIA Blackwell 架构说明](https://resources.nvidia.com/en-us-blackwell-architecture/blackwell-architecture-technical-brief)、[vLLM LLM Compressor 量化方案](https://docs.vllm.ai/projects/llm-compressor/en/stable/steps/choosing-scheme/) 和目标版本的 [vLLM 硬件支持列表](https://docs.vllm.ai/en/latest/features/quantization/)。最终以实际内核分派和 profiler 证据确认是否真的使用了相应原生低精度乘法。模型标注 FP4 并不足以证明运行时使用 FP4 Tensor Core。
 
 ## 延伸阅读
 
