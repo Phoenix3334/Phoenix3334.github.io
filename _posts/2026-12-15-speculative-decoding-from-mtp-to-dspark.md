@@ -4,7 +4,7 @@ longform: true
 editorial_focus: true
 title: "投机解码全景：从 N-gram、MTP、EAGLE 到 DFlash2、DSpark 与 ReaDy"
 date: 2026-12-15 10:00:00 +0800
-last_modified_at: 2026-12-18 00:00:00 +0800
+last_modified_at: 2026-12-28 00:00:00 +0800
 lang: zh-CN
 summary: "从自回归瓶颈、无损接受与验证机制出发，系统整理检索式、自投机、原生多 Token 预测、特征条件 Draft、并行与半自回归 Draft，并结合 SGLang SPS、Kimi Hybrid State 与 MiniCPM-o 的训练部署案例，讨论真实硬件上的收益和正确性边界。"
 tags: [Speculative-Decoding, MTP, EAGLE, DFlash, DFlash2, DSpark, SGLang, AI-Infra]
@@ -616,6 +616,58 @@ PD 分离测试中，Fake Decode 以虚拟 KV 交付隔离真实 Prefill 和网�
 - 业务：代码或 Agent 的重复输出能否用 N-gram/Suffix 更轻地达到收益；实时多模态能否避免额外状态同步负担。
 
 并行 Drafter 具备降低重型 Draft 串行延迟的结构优势，DSpark 类调度又可以控制验证浪费。但模型和 workload 不同，某个场景下第三方报告的加速率不能直接当成通用排序或我的复测结果。长期可能更常见的是不同模型携带自己的投机模块，同时 Engine 根据 workload 和负载选择是否启用、采用何种方法以及验证多长。
+
+
+## 2026-12-28 更新：从 BSH 张量到 MaaS 的真实收益边界
+
+今天进一步从 MaaS（Model as a Service）的部署角度思考投机解码。此前讨论的是 GPU 如何利用多个验证位置，这次的问题是：**既然增加 Batch Size 也能提高权重复用，为什么线上服务仍然值得投入 Draft Model 的训练和 Runtime 适配？**
+
+### B 与 S 是两种不同来源的并行性
+
+以 Dense Linear 为例，Hidden States 的逻辑形状为 [B, S, H]，其中 B 是本轮实际活跃请求数，S 是每个请求本轮处理的新增位置数（不是历史上下文长度），H 是隐藏维度。展平后 GEMM 的 M = B × S，K = H，N 为输出维度。不规则 Verify 则应以实际打包的位置总数为准。
+
+| 执行方式（示意） | B | S | GEMM M |
+| --- | ---: | ---: | ---: |
+| 普通 Decode | 4 | 1 | 4 |
+| 增大普通 Decode Batch | 32 | 1 | 32 |
+| 同一批请求进行投机 Verify | 4 | 8 | 32 |
+
+<figure class="technical-figure">
+  <a href="/assets/posts/speculative-maas-bsh.svg" target="_blank" rel="noopener noreferrer"><img src="/assets/posts/speculative-maas-bsh.svg" width="100%" alt="请求级并行 B 与验证位置并行 S 的对照，以及实际提交量与线上 SLO 约束" loading="lazy" decoding="async"></a>
+  <figcaption>新增图 · 两种方式可以得到相同的 Dense GEMM M，但请求数、有效输出、Attention 与状态管理成本不同；示意而非实测。<a href="/assets/posts/speculative-maas-bsh.svg" target="_blank" rel="noopener noreferrer">查看高清图 ↗</a></figcaption>
+</figure>
+
+在单次权重读取占主导、暂不计 Activation 及其他访存的 BF16 GEMM 简化模型中，算术强度约为 2MHN / (2HN) = M FLOPs/Byte；增加 B 或 S 都有机会利用原先闲置的 Tensor Core。但相同 M 不意味着相同的端到端性能：增大 B 是增加真实请求，增大 S 是增加同一请求的候选位置，可能有拒绝浪费，亦改变 Attention 的 Query 布局、MoE 路由和缓存提交成本。
+
+### 为什么不能只靠提高 B？
+
+离线饱和压测可以主动增加客户端并发寻找最大 TPS；在线服务的实际 running batch 却受到到达率、请求长度分布、排队延迟、KV 容量、调度和 TTFT/TPOT SLO 的共同约束。不能把客户端并发、配置的最大 Batch Size 和单个 Decode Step 的实际 B 当作同一个量。
+
+因此，MaaS 不一定一直工作在 GPU 的饱和吞吐点。在流量较低、每用户生成速度要求较高时，系统可以通过 S 从已有请求中挖掘 Token 级并行性，而不是为了填满 B 让用户等待更多请求。负载升高后，额外候选又可能与真实请求争抢计算、显存和通信预算，因此需要考虑缩短验证长度或回退普通 Decode。
+
+不存在普遍适用的“Batch Size 20 以下开投机、以上关闭”的分界；应在不同到达率、请求长度和目标 SLO 下测出当前模型与硬件的收益区间。流式 API 还需同时观察 ITL 尾延迟：一次提交多个 Token 不代表每个输出间隔都变短。
+
+### 算法侧的改进如何变成生产收益？
+
+DeepSeek 风格 MTP 原生模块部署摩擦较低，EAGLE-3 利用 Target 特征进行串行 Draft；DFlash 将重型 Draft Backbone 并行化，DSpark / DFlash2 再用轻量 Token 依赖或候选选择改善长草稿的连贯性。它们的共同目标不是为了并行而并行，而是降低提出候选的成本，并增加验证后实际提交的 Token。
+
+即使未来 Target 本身支持更强的并行生成，投机机制也未必消失。关键不是“小模型一定更快”，而是候选生成、验证及调度的总成本能否被有效提交量摊薄。若 Target 原生生成已经足够高效，额外 Draft 也可能失去优势。
+
+用一个理想化的线性草稿模型说明 Acceptance 的价值：K=7，假设各位置在此前缀已经接受的条件下，接受概率均为 p，且每轮有一个 Target 修正或 bonus Token，则期望提交量为 1 + p + p² + … + p⁷。p 从 70% 增至 80%（提升 10 个百分点）时，期望提交量约从 3.14 增至 4.16（约 +32%）。这是概率模型的示例，不是实际 Draft 的接受率或端到端加速数据；真实位置概率、生成域、EOS 以及额外开销会改变结论。
+
+[DSpark 论文](https://arxiv.org/abs/2607.05147) 报告在 DeepSeek-V4 生产流量中，相较 MTP-1，在相当的系统吞吐下用户生成速度提高 60%–85%。这说明评价 Drafter 不只有单请求加速倍率，也可以比较相同吞吐下的交互速度，或相同交互速度要求下的有效吞吐。该结果属于论文作者的部署条件，不是本人复测，亦不能推出 DFlash2 替换 MTP 普遍有 10% 吞吐收益。
+
+### 从性能优化到算力成本
+
+假设相同业务、模型质量和 SLO 下，每 GPU 有效吞吐提升 10%，且集群可线性缩容，则原来 10,000 张 GPU 的工作量理论上只需约 9,091 张 GPU，即减少约 9.1% 的 GPU 需求。这只是单位产出换算，未计入 Draft 的额外显存、训练和适配成本、冗余及流量波动。
+
+因此评估一个新的投机方案，最好同时记录：
+
+- 算法：各位置条件接受概率、平均有效提交长度、Coverage。
+- Runtime：Draft 与 Verify 的完整关键路径、真实 B 与验证位置总数、Graph、KV/SSM 状态及额外显存。
+- 服务：不同到达率下的 Output TPS、每用户 TPS、TTFT/TPOT/ITL 尾分位、SLO Goodput 与单位服务成本。
+
+**Roofline 解释硬件上限，Microbenchmark 解释局部执行效率，真实流量下的 SLO 约束则决定这些收益能否转化为 MaaS 的算力产出。** 投机解码既是 Draft 模型的算法问题，也是运行时的计算资源分配问题；未来值得关注的是如何随负载、硬件与候选置信度动态选取投机预算，而不是仅在一个固定 Batch 上追求最高 Acceptance 或 TPS。
 
 ## 参考资料与相关笔记
 
